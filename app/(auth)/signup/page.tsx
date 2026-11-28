@@ -54,7 +54,7 @@ export default async function SignupPage({ searchParams }: Props) {
           </div>
         ) : (
           <>
-            <div style={{ display: "grid", gap: 10, marginTop: 24 }} aria-label="Social account options">
+            <div style={{ display: "grid", gap: 10, marginTop: 24 }} role="group" aria-label="Social account options">
               <form action={signInWithOAuth}>
                 <input type="hidden" name="provider" value="google" />
                 <input type="hidden" name="source" value="signup" />
