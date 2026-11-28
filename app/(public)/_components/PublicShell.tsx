@@ -96,6 +96,12 @@ type PublicShellProps = Readonly<{ children: React.ReactNode }>;
 function PublicShellFrame({ children }: PublicShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const restoreMenuFocus = useRef(false);
+  function closeMobileNavigation() {
+    restoreMenuFocus.current = true;
+    setMobileOpen(false);
+  }
+
   const sidebarRef = useRef<HTMLDivElement>(null);
   const [showGuide, setShowGuide] = useState(false);
   const { copy, locale, tourState, experienceMode, openTour, setExperienceMode } = usePublicEducation();
@@ -104,13 +110,20 @@ function PublicShellFrame({ children }: PublicShellProps) {
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
   useLayoutEffect(() => {
-    if (!mobileOpen) return;
+    if (!mobileOpen) {
+      if (!restoreMenuFocus.current) return;
+      restoreMenuFocus.current = false;
+      const frame = requestAnimationFrame(() => {
+        const trigger = sidebarRef.current?.parentElement?.querySelector<HTMLButtonElement>(".marketing-mobile-header button");
+        if (trigger && window.matchMedia("(max-width: 1100px)").matches) trigger.focus({preventScroll:true});
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     const sidebar = sidebarRef.current;
     const shell = sidebar?.parentElement;
     if (!sidebar || !shell) return;
     const media = window.matchMedia("(max-width: 1100px)");
     if (!media.matches) { setMobileOpen(false); return; }
-    const trigger = shell.querySelector<HTMLButtonElement>(".marketing-mobile-header button");
     const outside = [
       ...Array.from(shell.children).filter(element => element !== sidebar && !element.classList.contains("marketing-mobile-backdrop")),
       ...Array.from(document.querySelectorAll(".skip-link")),
@@ -128,7 +141,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
     focusSidebar();
     const focusFrame = requestAnimationFrame(() => { if (!sidebar.contains(document.activeElement)) focusSidebar(); });
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); setMobileOpen(false); return; }
+      if (event.key === "Escape") { event.preventDefault(); restoreMenuFocus.current = true; setMobileOpen(false); return; }
       if (event.key !== "Tab") return;
       const items = focusable();
       const first = items[0], last = items[items.length - 1];
@@ -147,7 +160,6 @@ function PublicShellFrame({ children }: PublicShellProps) {
       document.removeEventListener("keydown", handleKey);
       media.removeEventListener("change", resize);
       previous.forEach(({element, inert}) => { element.inert = inert; });
-      if (media.matches && (sidebar.contains(document.activeElement) || document.activeElement === document.body)) trigger?.focus();
     };
   }, [mobileOpen]);
   useEffect(() => { if (experienceMode && !demoRoute) setExperienceMode(false); }, [demoRoute, experienceMode, setExperienceMode]);
@@ -175,11 +187,11 @@ function PublicShellFrame({ children }: PublicShellProps) {
 
   return (
     <div className={`marketing-shell${mobileOpen ? " is-navigation-open" : ""}${showGuide && tourState !== "closed" ? " is-guide-open" : ""}${immersive ? " is-experience-mode" : ""}`}>
-      <button className="marketing-mobile-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />
+      <button className="marketing-mobile-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close navigation" onClick={closeMobileNavigation} />
       <div ref={sidebarRef} className="marketing-sidebar" id="public-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label={mobileOpen ? "Public navigation menu" : undefined} tabIndex={mobileOpen ? -1 : undefined}>
         <div className="marketing-sidebar-topline">
           <Link className="marketing-brand" href="/" aria-label="RYTHM home"><RythmBrandLogo priority variant="inverse" /></Link>
-          <Button className="marketing-sidebar-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation">×</Button>
+          <Button className="marketing-sidebar-close" type="button" onClick={closeMobileNavigation} aria-label="Close navigation">×</Button>
         </div>
         <nav className="marketing-sidebar-navigation" aria-label="Public navigation">
           {NAVIGATION_GROUPS.map((group) => (
