@@ -60,13 +60,6 @@ function detectSupportedBrowserLocale() {
   return null;
 }
 
-function readTourPreference() {
-  const stored = window.localStorage.getItem(TOUR_STORAGE_KEY);
-  if (stored === "completed" || stored === "dismissed") return stored;
-  if (stored !== null) window.localStorage.removeItem(TOUR_STORAGE_KEY);
-  return null;
-}
-
 export default function PublicEducationProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [ready, setReady] = useState(false);
   const [copy, setCopy] = useState<PublicEducationCopy>(DEFAULT_PUBLIC_EDUCATION_COPY);
@@ -105,10 +98,7 @@ export default function PublicEducationProvider({ children }: Readonly<{ childre
       }
       setReady(true);
 
-      if (!readTourPreference()) {
-        setTourState("prompt");
-        trackPublicExperienceEvent({ name: "tour_prompt_seen", properties: { locale: initialLocale } });
-      }
+      // W20: the tour is opt-in; the launcher remains available without blocking navigation.
     }
 
     void initialize();
@@ -135,7 +125,8 @@ export default function PublicEducationProvider({ children }: Readonly<{ childre
     setExplainMode(false);
     setTourStep(0);
     setTourState("prompt");
-  }, []);
+    trackPublicExperienceEvent({ name: "tour_prompt_seen", properties: { locale } });
+  }, [locale]);
 
   const startTour = useCallback(() => {
     setExplainMode(false);
