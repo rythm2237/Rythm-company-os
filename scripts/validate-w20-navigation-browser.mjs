@@ -53,6 +53,8 @@ try{
       const dialog=page.getByRole("dialog",{name:"RYTHM workspace navigation"});
       await dialog.waitFor();
       const close=dialog.getByRole("button",{name:"Close navigation",exact:true});
+      await close.waitFor();
+      await page.waitForFunction(()=>document.activeElement?.classList.contains("product-nav-close"),{},{timeout:5000});
       assert.ok(await close.evaluate(e=>document.activeElement===e),"focus enters drawer");
       for(let i=0;i<25;i++){await page.keyboard.press("Tab");assert.ok(await dialog.evaluate(e=>e.contains(document.activeElement)),"Tab stays inside drawer");}
       for(let i=0;i<25;i++){await page.keyboard.press("Shift+Tab");assert.ok(await dialog.evaluate(e=>e.contains(document.activeElement)),"reverse Tab stays inside drawer");}
@@ -62,6 +64,7 @@ try{
       reports.push({width,state:"drawer-open",violations:opened.violations,incomplete:opened.incomplete});
       await page.keyboard.press("Escape");
       await nav.waitFor({state:"hidden"});
+      await page.waitForFunction(()=>document.activeElement?.matches(".app-mobile-header button"),{},{timeout:5000});
       assert.ok(await menu.evaluate(e=>document.activeElement===e),"Escape restores focus");
       const bottom=page.getByRole("navigation",{name:"Mobile workspace navigation"});
       assert.equal(await bottom.getByRole("link",{name:"Customers",exact:true}).getAttribute("href"),"/crm");
