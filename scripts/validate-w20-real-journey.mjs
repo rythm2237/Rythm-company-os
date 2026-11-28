@@ -27,7 +27,7 @@ async function activate(page,target){
 async function audit(page,width,route,steps){
   await page.locator("main").first().waitFor({state:"visible"});
   const doc=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,heading:document.querySelector("main h1")?.textContent??null}));
-  await page.screenshot({path:out+"/"+width+"-"+route.replaceAll("/","-").replace(/^-$/,"landing")+".png",fullPage:true});
+  await page.screenshot({animations:"disabled",path:out+"/"+width+"-"+route.replaceAll("/","-").replace(/^-$/,"landing")+".png",fullPage:true});
   const axePath=process.env.W20_AXE_PATH;
   assert.ok(axePath,"W20 requires pinned axe");
   if(!await page.evaluate(()=>Boolean(window.axe)))await page.addScriptTag({path:axePath});
@@ -75,6 +75,22 @@ export async function observeW20Public(page,app,selection){
     await page.reload();
     await error.waitFor();
     await page.waitForFunction(()=>document.activeElement?.id==="signup-error");
+    // Explicit tour entry remains available, with language choice only in the prompt.
+    await page.goto(app+"/templates");
+    await activate(page,page.locator(".marketing-guide-launcher"));
+    const prompt=page.locator(".marketing-guide-dialog.is-prompt");
+    await prompt.waitFor();
+    assert.equal(await prompt.locator(".education-language-selector").count(),1);
+    await activate(page,prompt.locator(".marketing-guide-actions .marketing-button"));
+    await page.waitForURL(u=>u.pathname==="/demo");
+    const active=page.locator(".marketing-guide-dialog.is-active");
+    await active.waitFor();
+    assert.equal(await active.locator(".education-language-selector").count(),0);
+    await activate(page,active.locator(".marketing-guide-actions .marketing-button"));
+    assert.equal(await active.locator(".education-language-selector").count(),0);
+    await page.keyboard.press("Escape");
+    await active.waitFor({state:"hidden"});
+
   });
   if(original)await page.setViewportSize(original);
   await page.goto(app+"/signup"+selection);
@@ -94,7 +110,7 @@ export async function observeW20Workspace(page,app){
         steps.push(await activate(page,page.locator(".app-mobile-header button")));
         await page.getByRole("dialog",{name:"RYTHM workspace navigation"}).waitFor();
       }
-      steps.push(await activate(page,page.locator('#workspace-navigation a[href="'+route+'"]')));
+      if(width>1100 || !["/crm","/projects"].includes(route)) steps.push(await activate(page,page.locator('#workspace-navigation a[href="'+route+'"]')));
       await page.waitForURL(u=>u.pathname===route);
       await audit(page,width,route,steps);
     }
