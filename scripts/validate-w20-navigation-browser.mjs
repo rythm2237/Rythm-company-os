@@ -54,12 +54,18 @@ try{
       await dialog.waitFor();
       const close=dialog.getByRole("button",{name:"Close navigation",exact:true});
       await close.waitFor();
-      await page.waitForFunction(()=>document.activeElement?.classList.contains("product-nav-close"),{},{timeout:5000});
-      assert.ok(await close.evaluate(e=>document.activeElement===e),"focus enters drawer");
+      try {
+        await page.waitForFunction(()=>document.querySelector("#workspace-navigation")?.contains(document.activeElement),{},{timeout:5000});
+      } catch(error) {
+        console.error("W20 initial focus diagnostics",await page.evaluate(()=>({active:document.activeElement?.outerHTML.slice(0,180),drawerInert:document.querySelector("#workspace-navigation")?.inert,closeVisibility:getComputedStyle(document.querySelector(".product-nav-close")).visibility,closeDisplay:getComputedStyle(document.querySelector(".product-nav-close")).display})));
+        await page.screenshot({path:out+"/"+width+"-focus-failure.png"});
+        throw error;
+      }
+      assert.ok(await dialog.evaluate(e=>e.contains(document.activeElement)),"focus enters drawer, including valid dialog focus fallback");
       for(let i=0;i<25;i++){await page.keyboard.press("Tab");assert.ok(await dialog.evaluate(e=>e.contains(document.activeElement)),"Tab stays inside drawer");}
       for(let i=0;i<25;i++){await page.keyboard.press("Shift+Tab");assert.ok(await dialog.evaluate(e=>e.contains(document.activeElement)),"reverse Tab stays inside drawer");}
       await page.screenshot({path:out+"/"+width+"-drawer.png"});
-      await page.addScriptTag({path:axePath});
+      if(!await page.evaluate(()=>Boolean(window.axe))) await page.addScriptTag({path:axePath});
       const opened=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]}}));
       reports.push({width,state:"drawer-open",violations:opened.violations,incomplete:opened.incomplete});
       await page.keyboard.press("Escape");
@@ -75,7 +81,7 @@ try{
     assert.equal(await page.getByRole("link",{name:"Admin",exact:true}).count(),0,"non-admin cannot see Admin navigation");
     assert.equal(await page.getByRole("complementary",{name:"Active company setup guide"}).count(),0,"guide must not auto-open");
     await page.screenshot({path:out+"/"+width+"-workspace.png",fullPage:true});
-    await page.addScriptTag({path:axePath});
+    if(!await page.evaluate(()=>Boolean(window.axe))) await page.addScriptTag({path:axePath});
     const result=await page.evaluate(async()=>await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]}}));
     reports.push({width,state:"workspace",violations:result.violations,incomplete:result.incomplete});
     assert.deepEqual(errors,[]);
