@@ -80,6 +80,9 @@ export async function observeW20Public(page,app,selection){
     await activate(page,page.locator(".marketing-guide-launcher"));
     const prompt=page.locator(".marketing-guide-dialog.is-prompt");
     await prompt.waitFor();
+    await page.waitForFunction(()=>document.querySelector(".marketing-guide-dialog.is-prompt")?.contains(document.activeElement));
+    for(let i=0;i<12;i++) { await page.keyboard.press("Tab"); assert.ok(await prompt.evaluate(e=>e.contains(document.activeElement)),"Guide prompt must trap keyboard focus"); }
+    for(let i=0;i<12;i++) { await page.keyboard.press("Shift+Tab"); assert.ok(await prompt.evaluate(e=>e.contains(document.activeElement)),"Guide prompt must trap reverse keyboard focus"); }
     assert.equal(await prompt.locator(".education-language-selector").count(),1);
     await activate(page,prompt.locator(".marketing-guide-actions .marketing-button"));
     await page.waitForURL(u=>u.pathname==="/demo");
@@ -90,6 +93,8 @@ export async function observeW20Public(page,app,selection){
     assert.equal(await active.locator(".education-language-selector").count(),0);
     await page.keyboard.press("Escape");
     await active.waitFor({state:"hidden"});
+    await page.waitForFunction(()=>Boolean(document.activeElement?.closest(".demo-guide-entry, .demo-education-toolbar, main[tabindex=\"-1\"]")));
+    assert.equal(await page.locator(".marketing-stage").evaluate(e=>e.inert),false,"Guide must restore the background after close");
 
   });
   if(original)await page.setViewportSize(original);
