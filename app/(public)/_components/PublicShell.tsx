@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import RythmBrandLogo from "@/components/brand/RythmBrandLogo";
 import GuidedTour from "@/components/public-education/GuidedTour";
 import PublicEducationProvider, { usePublicEducation } from "@/components/public-education/PublicEducationProvider";
@@ -103,7 +103,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
   const immersive = demoRoute && experienceMode;
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobileOpen) return;
     const sidebar = sidebarRef.current;
     const shell = sidebar?.parentElement;
@@ -120,7 +120,11 @@ function PublicShellFrame({ children }: PublicShellProps) {
     const focusable = () => Array.from(sidebar.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), [tabindex]'
     )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
-    const focusSidebar = () => (sidebar.querySelector<HTMLElement>(".marketing-sidebar-close") ?? sidebar).focus({preventScroll:true});
+    const focusSidebar = () => {
+      const close = sidebar.querySelector<HTMLElement>(".marketing-sidebar-close");
+      (close && focusable().includes(close) ? close : focusable()[0] ?? sidebar).focus({preventScroll:true});
+      if (!sidebar.contains(document.activeElement)) sidebar.focus({preventScroll:true});
+    };
     focusSidebar();
     const focusFrame = requestAnimationFrame(() => { if (!sidebar.contains(document.activeElement)) focusSidebar(); });
     const handleKey = (event: KeyboardEvent) => {
