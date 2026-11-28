@@ -62,7 +62,7 @@ export default function ProductNav({ access, organization }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [desktopPreferenceLoaded, setDesktopPreferenceLoaded] = useState(false);
-  const drawerRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const navigationRef = useRef<HTMLDivElement>(null);
   const aiAutoCollapseActive = useRef(false);
   const preAiCollapsedPreference = useRef(false);
@@ -159,7 +159,7 @@ export default function ProductNav({ access, organization }: Props) {
 
   return <div ref={navigationRef} className={`app-navigation${mobileOpen ? " is-open" : ""}${desktopCollapsed ? " is-desktop-collapsed" : ""}`}>
     <button className="app-nav-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close workspace navigation" onClick={() => setMobileOpen(false)} />
-    <nav ref={drawerRef} className="product-nav" id="workspace-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label="RYTHM workspace navigation">
+    <div ref={drawerRef} className="product-nav" id="workspace-navigation" role={mobileOpen ? "dialog" : "navigation"} aria-modal={mobileOpen ? true : undefined} aria-label="RYTHM workspace navigation">
       <div className="product-nav-inner" role={mobileOpen ? "navigation" : undefined} aria-label={mobileOpen ? "Workspace links" : undefined}>
         <div className="product-nav-topline">
           <Link className="product-brand" href="/home" aria-label="RYTHM Home">
@@ -177,7 +177,7 @@ export default function ProductNav({ access, organization }: Props) {
           <SignOutForm className="product-signout" title={desktopCollapsed ? "Sign out" : undefined}/>
         </div>
       </div>
-    </nav>
+    </div>
     <nav className="app-mobile-bottom" aria-label="Mobile workspace navigation">{groups[0].items.filter(item => ["/home", "/company", "/crm", "/projects"].includes(item.href)).map(item => <Link key={item.href} href={item.href} aria-current={isRouteActive(pathname, item.href) ? "page" : undefined}><span aria-hidden="true">{item.icon}</span><small>{item.label === "My AI Company" ? "Company" : item.label}</small></Link>)}<Link href="/more" aria-current={(["/more", "/settings", "/reports", "/meetings", "/billing", "/inbox"].some(route => isRouteActive(pathname, route))) ? "page" : undefined}><span aria-hidden="true">•••</span><small>More</small></Link></nav>
     <header className="app-mobile-header"><Link className="product-brand" href="/home" aria-label="RYTHM Home"><RythmBrandLogo variant="primary" /></Link><Button type="button" aria-expanded={mobileOpen} aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><span>Menu</span><i aria-hidden="true" /><i aria-hidden="true" /></Button></header>
   </div>;
