@@ -32,7 +32,7 @@ async function audit(page,width,route,steps){
   if(!await page.evaluate(()=>Boolean(window.axe)))await page.addScriptTag({path:axePath});
   const axe=await page.evaluate(async tags=>window.axe.run(document,{runOnly:{type:"tag",values:tags}}),tags);
   const violations=axe.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,failureSummary:n.failureSummary}))}));
-  const row={width,route,documentWidth:doc.scrollWidth,viewport:doc.width,heading:doc.heading,steps,violations,incomplete:axe.incomplete.map(v=>({id:v.id,nodes:v.nodes.length}))};
+  const row={width,route,documentWidth:doc.scrollWidth,viewport:doc.width,heading:doc.heading,steps:steps.map(step=>({...step})),violations,incomplete:axe.incomplete.map(v=>({id:v.id,nodes:v.nodes.length}))};
   evidence.push(row);
   if(doc.scrollWidth>doc.width+1)failures.push({width,route,issue:"Document horizontal overflow"});
   if(violations.length)failures.push({width,route,issue:"axe violations",rules:violations.map(v=>v.id)});
@@ -70,7 +70,6 @@ export async function observeW20Public(page,app,selection){
     await page.goto(app+"/signup"+selection+"&error="+encodeURIComponent("Passwords do not match."));
     const error=page.getByRole("alert").filter({hasText:"Passwords do not match."});
     await error.waitFor();
-    await error.evaluate(e=>e.focus()); // ensure fixture has settled before reloading for real automatic focus
     await page.reload();
     await error.waitFor();
     await page.waitForFunction(()=>document.activeElement?.id==="signup-error");
@@ -100,6 +99,6 @@ export async function observeW20Workspace(page,app){
 }
 export function assertW20Journey(){
   save();
-  assert.equal(evidence.length,21,"All seven public/workspace routes at all three sizes must be observed");
+  assert.equal(evidence.length,24,"All eight public/workspace routes at all three sizes must be observed");
   assert.deepEqual(failures,[],"W20 real journey has blocking findings; inspect evidence");
 }
