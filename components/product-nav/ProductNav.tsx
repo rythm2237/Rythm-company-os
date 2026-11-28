@@ -12,22 +12,22 @@ import RythmBrandLogo from "@/components/brand/RythmBrandLogo";
 const groups = [
   { label: "Workspace", items: [
     { label: "Home", href: "/home", icon: "⌂" },
-    { label: "Projects", href: "/projects", icon: "◇" },
-    { label: "Customers", href: "/crm", icon: "♧" },
-    { label: "Inbox", href: "/inbox", icon: "✉" },
     { label: "My AI Company", href: "/company", icon: "▣" },
-    { label: "Reports", href: "/reports", icon: "▥" },
+    { label: "Customers", href: "/crm", icon: "♧" },
+    { label: "Projects", href: "/projects", icon: "◇" },
+    { label: "Meetings", href: "/meetings", icon: "◉" },
+    { label: "Inbox", href: "/inbox", icon: "✉" },
   ]},
-  { label: "", items: [{ label: "Settings", href: "/settings", icon: "⚙" }] },
+  { label: "Manage", items: [{ label: "Reports", href: "/reports", icon: "▥" }, { label: "Billing", href: "/billing", icon: "▤" }, { label: "Settings", href: "/settings", icon: "⚙" }] },
   { label: "Platform", items: [{ label: "Admin", href: "/admin", icon: "◆" }] },
 ] as const;
 
 const legacySections: Record<string, string[]> = {
   "/home": ["/command-center", "/ai"],
   "/inbox": ["/attention", "/approvals", "/decisions"],
-  "/company": ["/agents", "/studio/agents", "/studio/templates", "/studio/builder", "/meetings", "/company-library"],
+  "/company": ["/agents", "/studio/agents", "/studio/templates", "/studio/builder", "/company-library"],
   "/reports": ["/executive-review", "/finance", "/operations", "/agency/seo", "/evaluations"],
-  "/settings": ["/integrations", "/notifications", "/billing"],
+  "/settings": ["/integrations", "/notifications"],
 };
 
 const productLabel: Record<string, string> = { ready_company: "Ready Company", custom_company: "Custom Company", company_studio: "Company Studio" };
@@ -62,10 +62,53 @@ export default function ProductNav({ access, organization }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [desktopPreferenceLoaded, setDesktopPreferenceLoaded] = useState(false);
+  const drawerRef = useRef<HTMLElement>(null);
+  const navigationRef = useRef<HTMLDivElement>(null);
   const aiAutoCollapseActive = useRef(false);
   const preAiCollapsedPreference = useRef(false);
 
   useEffect(() => setMobileOpen(false), [pathname]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const drawer = drawerRef.current;
+    const navigation = navigationRef.current;
+    if (!drawer || !navigation) return;
+    const media = window.matchMedia("(max-width: 1100px)");
+    if (!media.matches) { setMobileOpen(false); return; }
+    const trigger = navigation.querySelector<HTMLButtonElement>(".app-mobile-header button");
+    const focusable = () => Array.from(drawer.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]'
+    )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+    const outside = [
+      ...Array.from(navigation.parentElement?.children ?? []).filter(element => element !== navigation),
+      ...Array.from(navigation.querySelectorAll(".app-mobile-header, .app-mobile-bottom")),
+      ...Array.from(document.querySelectorAll(".skip-link")),
+    ].filter((element): element is HTMLElement => element instanceof HTMLElement);
+    const previous = outside.map(element => ({element, inert: element.inert}));
+    outside.forEach(element => { element.inert = true; });
+    (drawer.querySelector<HTMLElement>(".product-nav-close") ?? focusable()[0])?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setMobileOpen(false); return; }
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0], last = items[items.length - 1];
+      if (!first || !last) { event.preventDefault(); return; }
+      if (event.shiftKey && (document.activeElement === first || !drawer.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !drawer.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    const handleResize = () => { if (!media.matches) setMobileOpen(false); };
+    document.addEventListener("keydown", handleKey);
+    media.addEventListener("change", handleResize);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      media.removeEventListener("change", handleResize);
+      previous.forEach(({element, inert}) => { element.inert = inert; });
+      if (media.matches && (drawer.contains(document.activeElement) || document.activeElement === document.body)) trigger?.focus();
+    };
+  }, [mobileOpen]);
   useEffect(() => {
     try {
       const storedCollapsed = window.localStorage.getItem(DESKTOP_NAV_STORAGE_KEY) === "1";
@@ -114,10 +157,10 @@ export default function ProductNav({ access, organization }: Props) {
 
   const visibleGroups = groups.map((group) => ({ ...group, items: group.items.filter((item) => canShowItem(item.href, access)) })).filter((group) => group.items.length > 0);
 
-  return <div className={`app-navigation${mobileOpen ? " is-open" : ""}${desktopCollapsed ? " is-desktop-collapsed" : ""}`}>
-    <button className="app-nav-backdrop" type="button" aria-label="Close workspace navigation" onClick={() => setMobileOpen(false)} />
-    <nav className="product-nav" id="workspace-navigation" aria-label="RYTHM workspace navigation">
-      <div className="product-nav-inner">
+  return <div ref={navigationRef} className={`app-navigation${mobileOpen ? " is-open" : ""}${desktopCollapsed ? " is-desktop-collapsed" : ""}`}>
+    <button className="app-nav-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close workspace navigation" onClick={() => setMobileOpen(false)} />
+    <nav ref={drawerRef} className="product-nav" id="workspace-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label="RYTHM workspace navigation">
+      <div className="product-nav-inner" role={mobileOpen ? "navigation" : undefined} aria-label={mobileOpen ? "Workspace links" : undefined}>
         <div className="product-nav-topline">
           <Link className="product-brand" href="/home" aria-label="RYTHM Home">
             <RythmBrandLogo className="product-brand-full" priority variant="inverse" />
@@ -126,7 +169,7 @@ export default function ProductNav({ access, organization }: Props) {
           <Button iconOnly className="product-nav-collapse" type="button" aria-label={desktopCollapsed ? "Expand workspace navigation" : "Collapse workspace navigation"} aria-pressed={desktopCollapsed} title={desktopCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setDesktopCollapsed(value => !value)}>{desktopCollapsed ? "›" : "‹"}</Button>
           <Button iconOnly className="product-nav-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation">×</Button>
         </div>
-        <div className="product-nav-groups">{visibleGroups.map((group) => <div className="product-nav-group" key={group.label}>{group.label ? <span className="product-nav-label">{group.label}</span> : null}<div className="product-nav-links">{group.items.map((item) => { const active = isRouteActive(pathname, item.href); return <Link key={item.href} href={item.href} title={desktopCollapsed ? item.label : undefined} className={active ? "product-nav-link is-active" : "product-nav-link"} aria-current={active ? "page" : undefined}><span className="product-nav-icon" aria-hidden="true">{item.icon}</span><span className="product-nav-text">{item.label}</span><i aria-hidden="true" /></Link>; })}</div></div>)}</div>
+        <div className="product-nav-groups">{visibleGroups.map((group) => <div className="product-nav-group" key={group.label}>{group.label ? <span className="product-nav-label">{group.label}</span> : null}<div className="product-nav-links">{group.items.map((item) => { const active = isRouteActive(pathname, item.href); return <Link key={item.href} href={item.href} aria-label={item.label} title={desktopCollapsed ? item.label : undefined} className={active ? "product-nav-link is-active" : "product-nav-link"} aria-current={active ? "page" : undefined}><span className="product-nav-icon" aria-hidden="true">{item.icon}</span><span className="product-nav-text">{item.label}</span><i aria-hidden="true" /></Link>; })}</div></div>)}</div>
         <div className="product-nav-footer">
           {organization ? <section className="workspace-context-card" aria-label="Active organization context" title={desktopCollapsed ? `${organization.activeOrganizationName} · ${organization.userName} · ${organization.activeRole}` : undefined}><div className="workspace-context-heading"><span className="workspace-context-avatar" aria-hidden="true">{organization.activeOrganizationName.slice(0, 1).toUpperCase()}</span><span className="workspace-context-copy"><strong>{organization.activeOrganizationName}</strong><small>{organization.userName} · {organization.activeRole}</small></span></div><div className="workspace-context-meta"><span>{organization.productCode ? productLabel[organization.productCode] ?? organization.productCode : "Workspace"}</span><span className={`workspace-status workspace-status-${organization.entitlementStatus ?? "unavailable"}`}><i aria-hidden="true" />{organization.entitlementStatus ?? "Not provisioned"}</span></div>{organization.organizations.length > 1 ? <form action="/organization-context/switch" method="post" className="workspace-switcher"><label><span className="sr-only">Active company</span><select name="organizationId" key={organization.activeOrganizationId} defaultValue={organization.activeOrganizationId} aria-label="Active company">{organization.organizations.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.role}</option>)}</select></label><Button type="submit">Switch</Button></form> : null}</section> : null}
           <Link className="product-onboarding-link" href={access.active ? "/onboarding" : "/activation"} title={desktopCollapsed ? (access.active ? "Workspace guide" : "Activation required") : undefined}><span aria-hidden="true">?</span><span className="product-onboarding-copy"><strong>{access.active ? "Workspace guide" : "Activation required"}</strong><small>{access.active ? "Review the operating flow" : "Commercial tools remain locked"}</small></span></Link>
@@ -135,7 +178,7 @@ export default function ProductNav({ access, organization }: Props) {
         </div>
       </div>
     </nav>
-    <div className="app-mobile-bottom" aria-label="Mobile workspace navigation">{groups[0].items.filter(item => item.href !== "/reports" && item.href !== "/crm").map(item => <Link key={item.href} href={item.href} aria-current={isRouteActive(pathname, item.href) ? "page" : undefined}><span aria-hidden="true">{item.icon}</span><small>{item.label === "My AI Company" ? "Company" : item.label}</small></Link>)}<Link href="/more" aria-current={["/more", "/settings", "/reports", "/crm"].some(route => pathname === route || pathname.startsWith(`${route}/`)) ? "page" : undefined}><span aria-hidden="true">•••</span><small>More</small></Link></div>
+    <nav className="app-mobile-bottom" aria-label="Mobile workspace navigation">{groups[0].items.filter(item => ["/home", "/company", "/crm", "/projects"].includes(item.href)).map(item => <Link key={item.href} href={item.href} aria-current={isRouteActive(pathname, item.href) ? "page" : undefined}><span aria-hidden="true">{item.icon}</span><small>{item.label === "My AI Company" ? "Company" : item.label}</small></Link>)}<Link href="/more" aria-current={(["/more", "/settings", "/reports", "/meetings", "/billing", "/inbox"].some(route => isRouteActive(pathname, route))) ? "page" : undefined}><span aria-hidden="true">•••</span><small>More</small></Link></nav>
     <header className="app-mobile-header"><Link className="product-brand" href="/home" aria-label="RYTHM Home"><RythmBrandLogo variant="primary" /></Link><Button type="button" aria-expanded={mobileOpen} aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><span>Menu</span><i aria-hidden="true" /><i aria-hidden="true" /></Button></header>
   </div>;
 }
