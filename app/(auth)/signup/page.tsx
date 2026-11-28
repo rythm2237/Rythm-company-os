@@ -66,7 +66,7 @@ export default async function SignupPage({ searchParams }: Props) {
               </form>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 22, color: "#788296", fontSize: ".78rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 22, color: "#596579", fontSize: ".78rem" }}>
               <span style={{ height: 1, background: "#e1e5ec", flex: 1 }} />
               <span>or create with work email</span>
               <span style={{ height: 1, background: "#e1e5ec", flex: 1 }} />
