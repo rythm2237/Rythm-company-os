@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { DEFAULT_LOCALE, getLocaleDefinition } from "@/lib/i18n/config";
 import { enMessages } from "@/lib/i18n/messages";
 import GoogleAnalyticsConsent from "@/components/analytics/GoogleAnalyticsConsent";
+import SkipToMainLink from "@/components/ui/SkipToMainLink";
 import {
   DEFAULT_DESCRIPTION,
   SITE_NAME,
@@ -55,8 +56,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang={defaultLocale.languageTag} dir={defaultLocale.direction} className={vazirmatn.variable}>
       <body>
-        <a className="skip-link" href="#main-content">{enMessages.common.skipToMainContent}</a>
-        <div id="main-content">{children}</div>
+        <SkipToMainLink label={enMessages.common.skipToMainContent} />
+        <div id="main-content" tabIndex={-1}>{children}</div>
         <GoogleAnalyticsConsent />
       </body>
     </html>
