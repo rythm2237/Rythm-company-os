@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import {mkdirSync,writeFileSync} from "node:fs";
+
+const sizes=[[390,844],[768,1024],[1440,900]];
+const out="test-results/w20-real";
+const evidence=[];
+const failures=[];
+const tags=["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"];
+function save(){
+  mkdirSync(out,{recursive:true});
+  writeFileSync(out+"/journey.json",JSON.stringify({scope:"real Next/Supabase disposable synthetic routes, automated observation; no human task test or previous screenshot baseline",evidence,failures},null,2));
+}
+async function tabTo(page,target){
+  await target.waitFor({state:"visible"});
+  for(let i=0;i<160;i++){
+    if(await target.evaluate(e=>document.activeElement===e))return i;
+    await page.keyboard.press("Tab");
+  }
+  throw Error("Target was not reachable within 160 keyboard Tab presses");
+}
+async function activate(page,target){
+  const tabs=await tabTo(page,target);
+  await page.keyboard.press("Enter");
+  return {tabs,activations:1};
+}
+async function audit(page,width,route,steps){
+  await page.locator("main").first().waitFor({state:"visible"});
+  const doc=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,heading:document.querySelector("main h1")?.textContent??null}));
+  await page.screenshot({path:out+"/"+width+"-"+route.replaceAll("/","-").replace(/^-$/,"landing")+".png",fullPage:true});
+  const axePath=process.env.W20_AXE_PATH;
+  assert.ok(axePath,"W20 requires pinned axe");
+  if(!await page.evaluate(()=>Boolean(window.axe)))await page.addScriptTag({path:axePath});
+  const axe=await page.evaluate(async tags=>window.axe.run(document,{runOnly:{type:"tag",values:tags}}),tags);
+  const violations=axe.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,failureSummary:n.failureSummary}))}));
+  const row={width,route,documentWidth:doc.scrollWidth,viewport:doc.width,heading:doc.heading,steps,violations,incomplete:axe.incomplete.map(v=>({id:v.id,nodes:v.nodes.length}))};
+  evidence.push(row);
+  if(doc.scrollWidth>doc.width+1)failures.push({width,route,issue:"Document horizontal overflow"});
+  if(violations.length)failures.push({width,route,issue:"axe violations",rules:violations.map(v=>v.id)});
+  save();
+}
+async function checkSize(page,width,height,work){
+  try{await page.setViewportSize({width,height});await work();}
+  catch(error){failures.push({width,issue:String(error.message??error).slice(0,600)});save();}
+}
+async function skip(page){
+  const link=page.locator(".skip-link");
+  await activate(page,link);
+  assert.ok(await page.evaluate(()=>document.activeElement?.matches("main, [role='main']")),"Skip link must focus main content");
+}
+export async function observeW20Public(page,app,selection){
+  const original=page.viewportSize();mkdirSync(out,{recursive:true});
+  for(const [width,height] of sizes)await checkSize(page,width,height,async()=>{
+    await page.goto(app+"/");
+    await page.locator("main h1").first().waitFor();
+    await skip(page);
+    await audit(page,width,"/",[]);
+    const steps=[];
+    if(width<=1100){
+      steps.push(await activate(page,page.locator(".marketing-mobile-header button")));
+      await page.getByRole("dialog",{name:"Public navigation menu"}).waitFor();
+    }
+    steps.push(await activate(page,page.locator('#public-navigation a[href="/templates"]')));
+    await page.waitForURL(u=>u.pathname==="/templates");
+    await audit(page,width,"/templates",steps);
+    assert.equal(await page.locator(".marketing-guide-dialog").count(),0,"Tour must not interrupt navigation");
+    const signup=page.locator('main a[href^="/signup?"][href*="ready_ai_advertising_agency_v1"]').first();
+    steps.push(await activate(page,signup));
+    await page.waitForURL(u=>u.pathname==="/signup"&&u.searchParams.get("template")==="ready_ai_advertising_agency_v1");
+    await audit(page,width,"/signup",steps);
+    await page.goto(app+"/signup"+selection+"&error="+encodeURIComponent("Passwords do not match."));
+    const error=page.getByRole("alert").filter({hasText:"Passwords do not match."});
+    await error.waitFor();
+    await error.evaluate(e=>e.focus()); // ensure fixture has settled before reloading for real automatic focus
+    await page.reload();
+    await error.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.id==="signup-error");
+  });
+  if(original)await page.setViewportSize(original);
+  await page.goto(app+"/signup"+selection);
+}
+export async function observeW20Workspace(page,app){
+  const original=page.viewportSize();mkdirSync(out,{recursive:true});
+  for(const [width,height] of sizes)await checkSize(page,width,height,async()=>{
+    await page.goto(app+"/company");
+    await page.waitForURL(u=>u.pathname==="/company");
+    await skip(page);
+    await audit(page,width,"/company",[]);
+    for(const route of ["/crm","/projects","/meetings","/billing"]){
+      const steps=[];
+      if(width<=1100){
+        steps.push(await activate(page,page.locator(".app-mobile-header button")));
+        await page.getByRole("dialog",{name:"RYTHM workspace navigation"}).waitFor();
+      }
+      steps.push(await activate(page,page.locator('#workspace-navigation a[href="'+route+'"]')));
+      await page.waitForURL(u=>u.pathname===route);
+      await audit(page,width,route,steps);
+    }
+  });
+  if(original)await page.setViewportSize(original);
+}
+export function assertW20Journey(){
+  save();
+  assert.equal(evidence.length,21,"All seven public/workspace routes at all three sizes must be observed");
+  assert.deepEqual(failures,[],"W20 real journey has blocking findings; inspect evidence");
+}
