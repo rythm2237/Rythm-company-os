@@ -86,7 +86,12 @@ export default function ProductNav({ access, organization }: Props) {
     ].filter((element): element is HTMLElement => element instanceof HTMLElement);
     const previous = outside.map(element => ({element, inert: element.inert}));
     outside.forEach(element => { element.inert = true; });
-    (drawer.querySelector<HTMLElement>(".product-nav-close") ?? focusable()[0])?.focus();
+    const focusDrawer = () => {
+      const close = drawer.querySelector<HTMLElement>(".product-nav-close");
+      (close ?? focusable()[0] ?? drawer).focus({preventScroll:true});
+    };
+    focusDrawer();
+    const focusFrame = requestAnimationFrame(() => { if (!drawer.contains(document.activeElement)) focusDrawer(); });
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); setMobileOpen(false); return; }
       if (event.key !== "Tab") return;
@@ -103,6 +108,7 @@ export default function ProductNav({ access, organization }: Props) {
     document.addEventListener("keydown", handleKey);
     media.addEventListener("change", handleResize);
     return () => {
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener("keydown", handleKey);
       media.removeEventListener("change", handleResize);
       previous.forEach(({element, inert}) => { element.inert = inert; });
@@ -159,7 +165,7 @@ export default function ProductNav({ access, organization }: Props) {
 
   return <div ref={navigationRef} className={`app-navigation${mobileOpen ? " is-open" : ""}${desktopCollapsed ? " is-desktop-collapsed" : ""}`}>
     <button className="app-nav-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close workspace navigation" onClick={() => setMobileOpen(false)} />
-    <div ref={drawerRef} className="product-nav" id="workspace-navigation" role={mobileOpen ? "dialog" : "navigation"} aria-modal={mobileOpen ? true : undefined} aria-label="RYTHM workspace navigation">
+    <div ref={drawerRef} className="product-nav" id="workspace-navigation" role={mobileOpen ? "dialog" : "navigation"} aria-modal={mobileOpen ? true : undefined} aria-label="RYTHM workspace navigation" tabIndex={mobileOpen ? -1 : undefined}>
       <div className="product-nav-inner" role={mobileOpen ? "navigation" : undefined} aria-label={mobileOpen ? "Workspace links" : undefined}>
         <div className="product-nav-topline">
           <Link className="product-brand" href="/home" aria-label="RYTHM Home">
