@@ -227,3 +227,26 @@
     padding-inline: 14px;
   }
 }
+
+/* W20: the translated-offscreen drawer is not keyboard-visible when closed. */
+.app-workspace :where(a, button, input, textarea, select, summary):focus-visible {
+  outline: 3px solid #3155c8;
+  outline-offset: 3px;
+  scroll-margin-block: 90px 105px;
+}
+.app-workspace .product-nav :focus-visible {
+  outline-color: #d9e5ff;
+  outline-offset: -3px;
+}
+@media (max-width: 1100px) {
+  .app-workspace .app-navigation:not(.is-open) .product-nav,
+  .app-workspace .app-navigation:not(.is-open) .app-nav-backdrop { visibility: hidden; }
+  .app-workspace .app-navigation.is-open .product-nav { visibility: visible; }
+  .app-workspace .app-mobile-bottom a { min-height: 44px; }
+  .app-workspace .product-nav-close { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-workspace .product-nav, .app-workspace .app-nav-backdrop,
+  .app-workspace .product-nav-link { transition: none; }
+  .app-workspace .product-nav-link:hover, .app-workspace .product-nav-link:active { transform: none; }
+}
