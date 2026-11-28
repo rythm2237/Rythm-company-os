@@ -6,7 +6,7 @@ import { SignOutForm } from "@/components/auth/SignOutForm";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import RythmBrandLogo from "@/components/brand/RythmBrandLogo";
 
 const groups = [
@@ -68,7 +68,7 @@ export default function ProductNav({ access, organization }: Props) {
   const preAiCollapsedPreference = useRef(false);
 
   useEffect(() => setMobileOpen(false), [pathname]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobileOpen) return;
     const drawer = drawerRef.current;
     const navigation = navigationRef.current;
@@ -88,7 +88,10 @@ export default function ProductNav({ access, organization }: Props) {
     outside.forEach(element => { element.inert = true; });
     const focusDrawer = () => {
       const close = drawer.querySelector<HTMLElement>(".product-nav-close");
-      (close ?? focusable()[0] ?? drawer).focus({preventScroll:true});
+      // Prefer a named visible action; the focusable dialog is a safe fallback.
+      const target = close && focusable().includes(close) ? close : focusable()[0] ?? drawer;
+      target.focus({preventScroll:true});
+      if (!drawer.contains(document.activeElement)) drawer.focus({preventScroll:true});
     };
     focusDrawer();
     const focusFrame = requestAnimationFrame(() => { if (!drawer.contains(document.activeElement)) focusDrawer(); });
@@ -112,7 +115,7 @@ export default function ProductNav({ access, organization }: Props) {
       document.removeEventListener("keydown", handleKey);
       media.removeEventListener("change", handleResize);
       previous.forEach(({element, inert}) => { element.inert = inert; });
-      if (media.matches && (drawer.contains(document.activeElement) || document.activeElement === document.body)) trigger?.focus();
+      if (media.matches && (drawer.contains(document.activeElement) || document.activeElement === document.body)) trigger?.focus({preventScroll:true});
     };
   }, [mobileOpen]);
   useEffect(() => {
