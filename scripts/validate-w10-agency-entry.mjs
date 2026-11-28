@@ -21,8 +21,8 @@ try {
       const response = await page.goto(origin + "/templates");
       assert.equal(response?.status(), 200);
       const tour = page.locator(".marketing-guide-dialog");
-      await tour.getByRole("button", { name: "Close", exact: true }).click();
-      await tour.waitFor({ state: "hidden" });
+      await page.getByRole("heading", { name: /Choose from the same governed company catalog/ }).waitFor();
+      assert.equal(await tour.count(), 0, "W20: guide is opt-in and must not interrupt template selection");
       const agency = page.locator("article").filter({
         has: page.getByRole("heading", { name: "AI Advertising Agency", exact: true }),
       });
