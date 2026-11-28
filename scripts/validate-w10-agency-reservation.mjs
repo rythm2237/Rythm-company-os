@@ -4,12 +4,14 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, devices } from "playwright";
 import { verifyW11RoleBrowser } from "./validate-w11-role-browser.mjs";
+import { observeW20Public, observeW20Workspace, assertW20Journey } from "./validate-w20-real-journey.mjs";
 
 mkdirSync("test-results", { recursive: true });
 const evidence = [];
 const discoveryBenchmark = [];
 const discoveryOrgIds = [];
 const w19 = process.env.W19_DISCOVERY_TEST === 'true';
+const w20 = process.env.W20_REAL_JOURNEY === 'true';
 const app = "http://localhost:3000";
 const backend = "http://127.0.0.1:54321";
 const template = "ready_ai_advertising_agency_v1";
@@ -99,7 +101,8 @@ try {
     const first = await localContext(options);
     try {
       const page = await first.newPage();
-      await page.goto(app + "/signup" + selection);
+      if(w20 && profile==="desktop" && discoveryMode==="after") await observeW20Public(page,app,selection);
+      else await page.goto(app + "/signup" + selection);
       await page.locator('[name="fullName"]').fill("W10 Synthetic Owner");
       await page.locator('[name="email"]').fill(email);
       await page.locator('[name="password"]').fill(password);
@@ -297,6 +300,7 @@ try {
 
 
 
+      if(w20 && profile==="desktop" && discoveryMode==="after") await observeW20Workspace(page,app);
       const customerName = "W10 Sample Client " + id;
       const brief = "Create an offline measurement plan for a synthetic cafe campaign.";
       const objective = brief + " The fictional cafe sells vegan lunches in Budapest to adults aged 25-45. Use only synthetic assumptions: 1000 impressions, 50 clicks, 10 purchases; no external data or integrations. Deliver a short KPI table with CTR and conversion formulas and explicitly labelled assumptions. Assign both available specialists to this project. Keep the roadmap to one phase with one outline task. The initial outline is authorized only after the Human CEO approves this roadmap. That task must request an internal review meeting with both specialists. The meeting reviews this initial draft and records minutes. It must create exactly one finalization action requiring Human CEO approval before producing the final KPI document. That finalization action must not request another meeting, create additional actions or propose external work. No messages, campaign launch, purchases or other external actions. Completion means a reviewed internal document, never real marketing results.";
@@ -703,6 +707,7 @@ try {
       await returning.close();
     }
   }
+  if(w20) assertW20Journey();
 } finally {
   await browser.close();
 }
