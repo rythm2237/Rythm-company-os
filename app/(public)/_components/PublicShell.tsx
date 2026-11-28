@@ -120,7 +120,9 @@ function PublicShellFrame({ children }: PublicShellProps) {
     const focusable = () => Array.from(sidebar.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), [tabindex]'
     )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
-    sidebar.querySelector<HTMLElement>(".marketing-sidebar-close")?.focus();
+    const focusSidebar = () => (sidebar.querySelector<HTMLElement>(".marketing-sidebar-close") ?? sidebar).focus({preventScroll:true});
+    focusSidebar();
+    const focusFrame = requestAnimationFrame(() => { if (!sidebar.contains(document.activeElement)) focusSidebar(); });
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); setMobileOpen(false); return; }
       if (event.key !== "Tab") return;
@@ -137,6 +139,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
     document.addEventListener("keydown", handleKey);
     media.addEventListener("change", resize);
     return () => {
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener("keydown", handleKey);
       media.removeEventListener("change", resize);
       previous.forEach(({element, inert}) => { element.inert = inert; });
@@ -169,7 +172,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
   return (
     <div className={`marketing-shell${mobileOpen ? " is-navigation-open" : ""}${showGuide && tourState !== "closed" ? " is-guide-open" : ""}${immersive ? " is-experience-mode" : ""}`}>
       <button className="marketing-mobile-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />
-      <div ref={sidebarRef} className="marketing-sidebar" id="public-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label={mobileOpen ? "Public navigation menu" : undefined}>
+      <div ref={sidebarRef} className="marketing-sidebar" id="public-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label={mobileOpen ? "Public navigation menu" : undefined} tabIndex={mobileOpen ? -1 : undefined}>
         <div className="marketing-sidebar-topline">
           <Link className="marketing-brand" href="/" aria-label="RYTHM home"><RythmBrandLogo priority variant="inverse" /></Link>
           <Button className="marketing-sidebar-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation">×</Button>
