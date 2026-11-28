@@ -10,6 +10,7 @@ on:
       - 'scripts/validate-w17-hosted-staging.mjs'
       - 'app/(app)/company/profile/discovery/**'
       - 'lib/business-discovery.ts'
+      - 'scripts/validate-w20-real-journey.mjs'
 permissions:
   contents: read
 jobs:
@@ -208,6 +209,9 @@ jobs:
       - run: npm run test:w07
       - run: node --check scripts/validate-w10-agency-reservation.mjs && node --check scripts/validate-w11-role-browser.mjs && node --check scripts/w10-budget-proxy.mjs && node --import tsx scripts/validate-w10-meeting-synthesis.ts && node --import tsx scripts/validate-w10-project-results.tsx && node --import tsx scripts/validate-w10-meeting-content.ts && node --import tsx scripts/validate-w10-provider-compatibility.ts && node --import tsx scripts/validate-w10-meeting-handoff.ts && node --import tsx scripts/validate-w10-meeting-lifecycle.ts && node --import tsx scripts/validate-w10-internal-dispatch.ts && node --import tsx scripts/validate-w10-task-completion.ts && node --import tsx scripts/validate-w10-roadmap-graph.ts && node scripts/validate-w10-roadmap-boundary.mjs && node scripts/validate-w10-task-approval-context.mjs && node --import tsx scripts/validate-w10-team-assignment.ts && node scripts/validate-w10-meeting-approval-boundary.mjs
       - run: google-chrome --version
+      - name: Install pinned W20 accessibility scanner
+        if: ${{ github.head_ref == 'w20-navigation-accessibility' }}
+        run: npm install --prefix "$RUNNER_TEMP/w20-axe" --no-save --package-lock=false --ignore-scripts axe-core@4.10.3
       - name: Verify reservation and re-login against disposable Auth
         env:
           CRM_BROWSER_CHANNEL: chrome
@@ -219,6 +223,7 @@ jobs:
           # Paid acceptance evidence is archived; routine CI must not spend.
           W10_LIVE_AI: 'false'
           W19_DISCOVERY_TEST: 'true'
+          W20_REAL_JOURNEY: ${{ github.head_ref == 'w20-navigation-accessibility' }}
           W11_ROLE_BROWSER: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' }}
           W10_PROVIDER_KEY: ''
         run: |
@@ -252,7 +257,7 @@ jobs:
           app_pid=$!
           trap 'kill "$app_pid" "$proxy_pid" 2>/dev/null || true' EXIT
           curl -fsS --retry 25 --retry-connrefused --retry-delay 2 http://localhost:3000/login -o /dev/null
-          W10_LOCAL_SERVICE_KEY="$SERVICE_ROLE_KEY" node scripts/validate-w10-agency-reservation.mjs
+          W20_AXE_PATH="$RUNNER_TEMP/w20-axe/node_modules/axe-core/axe.min.js" W10_LOCAL_SERVICE_KEY="$SERVICE_ROLE_KEY" node scripts/validate-w10-agency-reservation.mjs
       - name: Verify W17 file and identity erasure on disposable Supabase
         if: ${{ github.head_ref == 'work/w17-gdpr' }}
         env:
