@@ -260,3 +260,16 @@
     overflow-y: auto;
   }
 }
+
+/* W20: remove visually closed navigation from keyboard and accessibility order. */
+.marketing-site :where(a, button, input, select, textarea, summary):focus-visible { outline: 3px solid #3155c8; outline-offset: 3px; scroll-margin-block: 90px 100px; }
+.marketing-site .marketing-sidebar :focus-visible { outline-color: #d9e5ff; outline-offset: -3px; }
+.marketing-site .is-experience-mode .marketing-sidebar { visibility: hidden; }
+@media (max-width: 1100px) {
+  .marketing-site .marketing-shell:not(.is-navigation-open) .marketing-sidebar,
+  .marketing-site .marketing-shell:not(.is-navigation-open) .marketing-mobile-backdrop { visibility: hidden; }
+  .marketing-site .marketing-sidebar-close { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marketing-site .marketing-sidebar, .marketing-site .marketing-mobile-backdrop { transition: none; }
+}
