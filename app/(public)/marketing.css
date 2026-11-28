@@ -196,7 +196,7 @@
 .tour-card { min-height: 250px; padding: 28px; display: flex; flex-direction: column; border: 1px solid var(--mk-border); border-radius: 22px; background: rgba(255,255,255,.72); }
 .tour-card.is-available { color: #f8fafc; border-color: #293650; background: linear-gradient(145deg, #111827, #26324d); box-shadow: 0 30px 70px rgba(17,24,39,.18); }
 .tour-card-topline { display: flex; justify-content: space-between; gap: 20px; align-items: center; }
-.tour-card-topline > span { padding: 6px 9px; border-radius: 999px; color: #667086; background: #eef0f5; font-size: .68rem; font-weight: 800; }
+.tour-card-topline > span { padding: 6px 9px; border-radius: 999px; color: #566177; background: #eef0f5; font-size: .68rem; font-weight: 800; }
 .tour-card.is-available .tour-card-topline > span { color: #dbe2f0; background: rgba(255,255,255,.1); }
 .tour-card h3 { margin: 50px 0 10px; font-size: 1.65rem; letter-spacing: -.035em; }
 .tour-card > p { flex: 1; color: var(--mk-muted); line-height: 1.65; }
@@ -220,7 +220,7 @@
 .public-template-grid p { color: var(--mk-muted); line-height: 1.65; }
 .template-audience { min-height: 82px; color: #3f4a60 !important; }
 .template-counts { margin: 18px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.template-counts span { padding: 14px; display: grid; gap: 4px; border-radius: 12px; background: #f0f2f8; color: #687286; font-size: .75rem; }
+.template-counts span { padding: 14px; display: grid; gap: 4px; border-radius: 12px; background: #f0f2f8; color: #596478; font-size: .75rem; }
 .template-counts strong { color: var(--mk-ink); font-size: 1.25rem; }
 .public-template-grid ul { flex: 1; padding-left: 20px; color: #566176; line-height: 1.8; }
 .public-template-grid a { align-self: flex-start; margin-top: 18px; color: #202b46; font-weight: 900; text-underline-offset: 4px; }
