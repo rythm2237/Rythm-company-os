@@ -19,9 +19,10 @@ async function tabTo(page,target){
   throw Error("Target was not reachable within 160 keyboard Tab presses");
 }
 async function activate(page,target){
+  const started=performance.now();
   const tabs=await tabTo(page,target);
   await page.keyboard.press("Enter");
-  return {tabs,activations:1};
+  return {tabs,activations:1,automationMs:Math.round(performance.now()-started)};
 }
 async function audit(page,width,route,steps){
   await page.locator("main").first().waitFor({state:"visible"});
@@ -32,7 +33,7 @@ async function audit(page,width,route,steps){
   if(!await page.evaluate(()=>Boolean(window.axe)))await page.addScriptTag({path:axePath});
   const axe=await page.evaluate(async tags=>window.axe.run(document,{runOnly:{type:"tag",values:tags}}),tags);
   const violations=axe.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,failureSummary:n.failureSummary}))}));
-  const row={width,route,documentWidth:doc.scrollWidth,viewport:doc.width,heading:doc.heading,steps:steps.map(step=>({...step})),violations,incomplete:axe.incomplete.map(v=>({id:v.id,nodes:v.nodes.length}))};
+  const row={width,route,documentWidth:doc.scrollWidth,viewport:doc.width,heading:doc.heading,steps:steps.map(step=>({...step})),violations,incomplete:axe.incomplete.map(v=>({id:v.id,nodes:v.nodes.map(n=>({target:n.target,failureSummary:n.failureSummary??null}))}))};
   evidence.push(row);
   if(doc.scrollWidth>doc.width+1)failures.push({width,route,issue:"Document horizontal overflow"});
   if(violations.length)failures.push({width,route,issue:"axe violations",rules:violations.map(v=>v.id)});
@@ -67,6 +68,7 @@ export async function observeW20Public(page,app,selection){
     steps.push(await activate(page,signup));
     await page.waitForURL(u=>u.pathname==="/signup"&&u.searchParams.get("template")==="ready_ai_advertising_agency_v1");
     await audit(page,width,"/signup",steps);
+    assert.ok(await page.evaluate(()=>{const logo=document.querySelector(".auth-home-link")?.getBoundingClientRect();const card=document.querySelector(".auth-card")?.getBoundingClientRect();return Boolean(logo&&card&&(logo.bottom<=card.top||logo.right<=card.left||logo.left>=card.right));}),"Auth logo overlaps form card");
     await page.goto(app+"/signup"+selection+"&error="+encodeURIComponent("Passwords do not match."));
     const error=page.getByRole("alert").filter({hasText:"Passwords do not match."});
     await error.waitFor();
@@ -86,7 +88,9 @@ export async function observeW20Workspace(page,app){
     await audit(page,width,"/company",[]);
     for(const route of ["/crm","/projects","/meetings","/billing"]){
       const steps=[];
-      if(width<=1100){
+      if(width<=1100 && ["/crm","/projects"].includes(route)){
+        steps.push(await activate(page,page.locator(\'.app-mobile-bottom a[href="\'+route+\'"]\')));
+      } else if(width<=1100){
         steps.push(await activate(page,page.locator(".app-mobile-header button")));
         await page.getByRole("dialog",{name:"RYTHM workspace navigation"}).waitFor();
       }
