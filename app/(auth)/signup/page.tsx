@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { createAuthServerClient } from "@/lib/supabase/auth-server";
 import { signInWithOAuth } from "../oauth-actions";
 import { signup } from "./actions";
+import SignupError from "./SignupError";
 import { commercialSetupPath, commercialSignupPath, selectedCommercialOffer } from "@/lib/commercial/selection";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export default async function SignupPage({ searchParams }: Props) {
           {selectedTemplate ? <p className="security-note">Your selected Ready Company will remain selected through setup and activation.</p> : null}
         </div>
 
-        {params.error ? <p className="form-error" role="alert">{params.error}</p> : null}
+        {params.error ? <SignupError message={params.error} /> : null}
         {params.message ? <p className="form-success" role="status">{params.message}</p> : null}
 
         {user ? (
@@ -71,7 +72,7 @@ export default async function SignupPage({ searchParams }: Props) {
               <span style={{ height: 1, background: "#e1e5ec", flex: 1 }} />
             </div>
 
-            <form action={signup} className="auth-form">
+            <form action={signup} className="auth-form" aria-label="Create account with work email" aria-describedby={params.error ? "signup-error" : undefined}>
               <input type="hidden" name="productCode" value={selectedProduct} />
               <input type="hidden" name="templateKey" value={selectedTemplate} />
               <label>Full name<input name="fullName" autoComplete="name" required minLength={2} maxLength={120}/></label>
