@@ -15,7 +15,9 @@ export function createInstagramHandler(env = process.env, request = fetch) {
     res.setHeader("Referrer-Policy", "no-referrer");
     const unavailable = () => res.status(503).send("Instagram test configuration is pending.");
     const configuredOrigin = env.IGW_TEST_ORIGIN ?? (env.VERCEL_URL && `https://${env.VERCEL_URL}`);
-    if (!env.IGW_INSTAGRAM_CLIENT_ID || !env.IGW_INSTAGRAM_CLIENT_SECRET ||
+    if (!/^\d{1,32}$/.test(env.IGW_META_APP_ID ?? "") || !env.IGW_META_APP_SECRET ||
+        !/^\d{1,32}$/.test(env.IGW_META_CONFIG_ID ?? "") ||
+        !/^\d{1,32}$/.test(env.IGW_META_TEST_ACCOUNT_ID ?? "") ||
         !env.IGW_OAUTH_STATE_SECRET || env.IGW_OAUTH_STATE_SECRET.length < 32 ||
         !/^v\d{1,3}\.\d{1,2}$/.test(env.IGW_META_GRAPH_VERSION ?? "") ||
         !configuredOrigin || !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(configuredOrigin) ||
@@ -33,14 +35,15 @@ export function createInstagramHandler(env = process.env, request = fetch) {
     if (query.get("action") === "start") {
       const payload = `${randomBytes(32).toString("base64url")}.${Date.now()}`;
       const state = `${payload}.${sign(payload)}`;
-      const authorize = new URL("https://www.instagram.com/oauth/authorize");
+      const authorize = new URL("https://www.facebook.com/dialog/oauth");
       authorize.search = new URLSearchParams({
-        client_id: env.IGW_INSTAGRAM_CLIENT_ID,
+        client_id: env.IGW_META_APP_ID,
         redirect_uri: callback,
         response_type: "code",
-        scope: "instagram_business_basic",
-        enable_fb_login: "0",
-        force_authentication: "1",
+        config_id: env.IGW_META_CONFIG_ID,
+        display: "popup",
+        override_default_response_type: "true",
+        prompt: "login",
         state,
       });
       res.setHeader("Set-Cookie", cookie(state, 600));
@@ -64,27 +67,25 @@ export function createInstagramHandler(env = process.env, request = fetch) {
 
     try {
       const options = { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10_000) };
-      const tokenResponse = await request("https://api.instagram.com/oauth/access_token", {
-        ...options,
-        method: "POST",
-        body: new URLSearchParams({
-          client_id: env.IGW_INSTAGRAM_CLIENT_ID,
-          client_secret: env.IGW_INSTAGRAM_CLIENT_SECRET,
-          code,
-          grant_type: "authorization_code",
-          redirect_uri: callback,
-        }),
+      const graph = `https://graph.facebook.com/${env.IGW_META_GRAPH_VERSION}`;
+      const exchange = new URL(`${graph}/oauth/access_token`);
+      exchange.search = new URLSearchParams({
+        client_id: env.IGW_META_APP_ID,
+        client_secret: env.IGW_META_APP_SECRET,
+        code,
+        redirect_uri: callback,
       });
+      const tokenResponse = await request(exchange, options);
       if (!tokenResponse.ok) throw new Error("Code exchange failed.");
       const token = (await tokenResponse.json()).access_token;
       if (typeof token !== "string" || !token) throw new Error("No access token.");
       const profile = await request(
-        `https://graph.instagram.com/${env.IGW_META_GRAPH_VERSION}/me?fields=user_id,username`,
+        `${graph}/${env.IGW_META_TEST_ACCOUNT_ID}?fields=id,username`,
         { ...options, headers: { Authorization: `Bearer ${token}` } },
       );
       if (!profile.ok) throw new Error("Profile read failed.");
       const data = await profile.json();
-      if (typeof data.username !== "string" || !data.username) throw new Error("No username.");
+      if (data.id !== env.IGW_META_TEST_ACCOUNT_ID || typeof data.username !== "string" || !data.username) throw new Error("No username.");
       return res.redirect(303, "/?result=verified");
     } catch {
       return res.redirect(303, "/?result=failed");
