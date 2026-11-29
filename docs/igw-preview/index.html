@@ -22,15 +22,31 @@
   <header><strong dir="ltr">RYTHM COMPANY OS</strong></header>
   <main>
     <section aria-labelledby="title">
-      <p class="status">پیش‌نمایش صفحهٔ اتصال</p>
+      <p class="status">محیط آزمون اتصال</p>
       <h1 id="title">اتصال حساب حرفه‌ای اینستاگرام</h1>
       <p>در این صفحه، اتصال اینستاگرام برای یک مشتری مشخص در ریتم آغاز می‌شود.</p>
+      <p><a href="/api/instagram?action=start">آزمایش ورود با اینستاگرام</a></p>
+      <p id="result" role="status" hidden></p>
       <details>
         <summary>مشاهدهٔ مراحل اتصال</summary>
         <p>در نسخهٔ عملیاتی، ابتدا مشتری را انتخاب می‌کنی و سپس دسترسی را در صفحهٔ رسمی متا تأیید می‌کنی.</p>
-        <p>ورود به متا در این پیش‌نمایش غیرفعال است. این صفحه داده‌ای از اینستاگرام یا پرونده‌های مشتری دریافت نمی‌کند.</p>
+        <p>این آزمون فقط دسترسی به پروفایل حساب مجاز را بررسی می‌کند. اتصال حساب به پروندهٔ مشتری در این صفحه انجام نمی‌شود.</p>
       </details>
     </section>
   </main>
+  <script>
+    const results = {
+      verified: "خواندن پروفایل آزمایشی موفق بود. حساب به پرونده‌ای متصل نشده است.",
+      invalid: "نشست اتصال معتبر نبود. از دکمهٔ آزمایش دوباره شروع کن.",
+      cancelled: "ورود تکمیل نشد.",
+      failed: "خواندن پروفایل آزمایشی موفق نبود."
+    };
+    const result = new URL(location.href).searchParams.get("result");
+    if (Object.hasOwn(results, result)) {
+      const status = document.getElementById("result");
+      status.textContent = results[result];
+      status.hidden = false;
+    }
+  </script>
 </body>
 </html>
