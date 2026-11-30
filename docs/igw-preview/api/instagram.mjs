@@ -10,6 +10,7 @@ function safeEqual(left, right) {
 }
 
 export function createInstagramHandler(env = process.env, request = fetch) {
+  const resultPath = env.IGW_RESULT_PATH ?? "/igw-preview/index.html";
   return async function handler(req, res) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -58,11 +59,11 @@ export function createInstagramHandler(env = process.env, request = fetch) {
     const age = fields ? Date.now() - Number(fields[2]) : Infinity;
     if (!fields || !safeEqual(stored, state) || age < 0 || age > 600_000 ||
         !safeEqual(fields[3], sign(`${fields[1]}.${fields[2]}`))) {
-      return res.redirect(303, "/?result=invalid");
+      return res.redirect(303, `${resultPath}?result=invalid`);
     }
     const code = query.get("code");
     if (query.has("error") || !code || code.length > 2048) {
-      return res.redirect(303, "/?result=cancelled");
+      return res.redirect(303, `${resultPath}?result=cancelled`);
     }
 
     try {
@@ -86,9 +87,9 @@ export function createInstagramHandler(env = process.env, request = fetch) {
       if (!profile.ok) throw new Error("Profile read failed.");
       const data = await profile.json();
       if (data.id !== env.IGW_META_TEST_ACCOUNT_ID || typeof data.username !== "string" || !data.username) throw new Error("No username.");
-      return res.redirect(303, "/?result=verified");
+      return res.redirect(303, `${resultPath}?result=verified`);
     } catch {
-      return res.redirect(303, "/?result=failed");
+      return res.redirect(303, `${resultPath}?result=failed`);
     }
   };
 }
