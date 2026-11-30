@@ -87,7 +87,8 @@ const NAVIGATION_ICONS: Record<string, string> = {
 
 const GUIDE_ENTRY_DELAY_MS = 3000;
 
-function isRouteActive(pathname: string, href: string) {
+function isRouteActive(pathname: string | null, href: string) {
+  if (!pathname) return false;
   return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
