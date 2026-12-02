@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { GOOGLE_OAUTH_REFRESH_BOUNDARY } from "../lib/company-bootstrap/direct-execution-boundary";
 import { CONNECTION_AGENT_OAUTH_BOUNDARY } from "../lib/integrations/connection-agent-direct-boundary";
 import { CONNECTION_PLATFORM_DIRECT_BOUNDARIES } from "../lib/integrations/connection-platform-direct-boundary";
-import { DIRECT_EXECUTION_INVENTORY } from "../lib/integrations/direct-execution-inventory";
+import { CUSTOMER_INSTAGRAM_OAUTH_PATH, DIRECT_EXECUTION_INVENTORY } from "../lib/integrations/direct-execution-inventory";
 
 function files(root:string):string[]{return readdirSync(root).flatMap(name=>{const path=join(root,name);if(name==="node_modules"||name===".next"||name===".git")return[];return statSync(path).isDirectory()?files(path):[path];});}
 
@@ -63,6 +63,7 @@ const fetchBoundaries=new Set([
   "lib/integrations/adapters/linkedin-marketing.ts",
   "lib/integrations/adapters/seo-provider-analytics.ts",
   CONNECTION_AGENT_OAUTH_BOUNDARY.path,
+  CUSTOMER_INSTAGRAM_OAUTH_PATH,
   ...connectionPlatformPaths,
   "lib/integrations/computer-use/runtime.ts",
 ]);

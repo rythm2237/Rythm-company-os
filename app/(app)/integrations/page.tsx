@@ -1,3 +1,4 @@
+import { customerInstagramEnabled } from "@/lib/social-discovery/customer-instagram-oauth";
 import { SubmitButton } from "@/components/ui/Button";
 import Link from "next/link";
 import { canStartProviderSetup, providerAvailabilityLabel } from "@/lib/integrations/connections/availability";
@@ -21,7 +22,7 @@ export default async function IntegrationsPage({searchParams}:{searchParams:Prom
   const params=await searchParams;
   const [providersResult,integrationsResult,installationsResult,requirementsResult,projectsResult,readinessResult,decisionsResult,agentsResult]=await Promise.all([
     context.supabase.from("integration_providers").select("provider_key,display_name,category,supports_oauth,supports_token,setup_availability,resource_discovery_supported").eq("enabled",true).order("display_name"),
-    context.supabase.from("organization_integrations").select("id,provider_key,display_name,status,connected_at,last_verified_at,last_health_check_at,last_error_at,last_error_code,last_error_message").eq("organization_id",context.organizationId).order("created_at",{ascending:false}),
+    context.supabase.from("organization_integrations").select("id,provider_key,display_name,status,connected_at,last_verified_at,last_health_check_at,last_error_at,last_error_code,last_error_message").eq("organization_id",context.organizationId).neq("provider_key","meta_business").order("created_at",{ascending:false}),
     context.supabase.from("organization_template_installations").select("template_key").eq("organization_id",context.organizationId),
     context.supabase.from("company_template_integration_requirements").select("company_template_key,provider_key,requirement_level,purpose"),
     context.supabase.from("projects").select("id,project_code,name,status").eq("organization_id",context.organizationId).order("created_at",{ascending:false}),
@@ -103,6 +104,7 @@ export default async function IntegrationsPage({searchParams}:{searchParams:Prom
       </article>)}
     </section>
 
+    {customerInstagramEnabled() && <section className="panel"><h2>Instagram for a customer</h2><p>Open the customer record to connect their Instagram account.</p><Link className="secondary-button" href="/crm">Open customer directory</Link></section>}
     <section id="add-company-service" className={`panel panel-wide ${styles.setupPanel}`}><div className="panel-heading"><div><p className="label">CONNECTION SETUP</p><h2>Add or authorize a company service</h2></div><span className="pill">Secure setup</span></div><div className={styles.setupGrid}><div><p className={styles.helper}>Choose a provider to create its governed company connection. OAuth providers use their own sign-in flow; token providers use restricted credentials stored in Vault. Creating a record alone never marks a provider Connected.</p><CustomerIntegrationForm providers={providers} projectId={selectedProject?.id} projectName={selectedProject?.name} initialProviderKey={setupProvider}/></div><div><p className="label">STATUS MODEL</p><div className={styles.legend}><div><span className={styles.state} data-tone="connected"><i/></span><span><b>Connected</b><br/>Provider authorization and verification succeeded.</span></div><div><span className={styles.state} data-tone="required"><i/></span><span><b>Required</b><br/>A project, operating model, or approved decision needs this connection.</span></div><div><span className={styles.state} data-tone="recommended"><i/></span><span><b>Recommended</b><br/>RYTHM has relevant evidence, but dependent work is not blocked.</span></div><div><span className={styles.state}><i/></span><span><b>Available</b><br/>Setup is available; authorization and provider verification are still required.</span></div></div></div></div></section>
 
     {showInternalValidation?<section className="panel panel-wide" style={{marginTop:18}}><div className="panel-heading"><div><p className="label">INTERNAL RELEASE VALIDATION</p><h2>Reversible Phase 2 check</h2></div></div><form action={proposePhase2Validation}><input type="hidden" name="proposalId" value={crypto.randomUUID()}/><SubmitButton className="secondary-button">Propose reversible Phase 2 validation</SubmitButton></form><p hidden>Execute exact approved action</p><p hidden>Run compensating action</p></section>:null}
