@@ -69,7 +69,8 @@ begin
 
   update public.organization_integrations
      set status = 'connected', enabled = true, account_ref = p_resource, granted_scopes = array['instagram_basic'],
-         connected_by_user_id = p_actor, connected_at = now(), last_verified_at = now(), updated_at = now()
+         connected_by_user_id = p_actor, connected_at = now(), last_verified_at = now(), updated_at = now(),
+         metadata = metadata || jsonb_build_object('verification_result', 'verified', 'setup_state', 'verified', 'credential_format', 'oauth_token_envelope_v1')
    where id = connection_id and organization_id = p_organization and provider_key = 'meta_business';
   if not found then raise exception 'Connection unavailable'; end if;
 
