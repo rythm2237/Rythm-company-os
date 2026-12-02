@@ -1,3 +1,5 @@
+import type { NextRequest } from "next/server";
+import { customerInstagramCallback, customerInstagramPost } from "@/lib/social-discovery/customer-instagram-oauth";
 import instagramHandler from "../../../docs/igw-preview/api/instagram.mjs";
 
 export const runtime = "nodejs";
@@ -10,8 +12,9 @@ type LegacyResponse = {
   redirect(code: number, destination: string): LegacyResponse;
 };
 
-export async function GET(request: Request): Promise<Response> {
+export async function GET(request: NextRequest): Promise<Response> {
   const url = new URL(request.url);
+  if (url.searchParams.get("state")?.startsWith("crm_")) return customerInstagramCallback(request);
   const headers = new Headers();
   let status = 200;
   let body: BodyInit | null = null;
@@ -48,4 +51,8 @@ export async function GET(request: Request): Promise<Response> {
   );
 
   return new Response(body, { status, headers });
+}
+
+export async function POST(request: NextRequest): Promise<Response> {
+  return customerInstagramPost(request);
 }
