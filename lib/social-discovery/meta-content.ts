@@ -85,6 +85,47 @@ export function createMetaContentReader({
   const eligiblePosts = new Set<string>();
 
   return {
+    async readInstagramOverview() {
+      if (!instagram) throw new Error("Instagram resource required.");
+
+      const profileFields = "id,username,name,biography,website";
+      const postFields = "id,media_type,caption,permalink,timestamp";
+      // Optional metrics can be unavailable for an otherwise valid grant.
+      const [profile, media] = await Promise.allSettled([
+        read(resourceId, profileFields + ",followers_count,follows_count,media_count")
+          .catch(() => read(resourceId, profileFields)),
+        page(`${resourceId}/media`, postFields + ",like_count,comments_count")
+          .catch(() => page(`${resourceId}/media`, postFields)),
+      ]);
+      const count = (value: unknown) =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+      const data = profile.status === "fulfilled" && profile.value.id === resourceId ? profile.value : null;
+      const posts = media.status === "fulfilled" ? media.value.entries.flatMap(entry => {
+        if (typeof entry.id !== "string" || !/^\d{1,32}$/.test(entry.id)) return [];
+        const date = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+        return [{
+          id: entry.id,
+          kind: string(entry.media_type),
+          caption: string(entry.caption)?.slice(0, 180) ?? null,
+          permalink: string(entry.permalink),
+          publishedAt: Number.isFinite(date) ? date : null,
+          likes: count(entry.like_count),
+          comments: count(entry.comments_count),
+        }];
+      }).sort((a,b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0)) : null;
+      return {
+        profile: data ? {
+          name: string(data.name),
+          biography: string(data.biography),
+          website: string(data.website),
+          followers: count(data.followers_count),
+          following: count(data.follows_count),
+          totalPosts: count(data.media_count),
+        } : null,
+        posts,
+      };
+    },
+
     async readProfile() {
       const fields = instagram ? "id,username,name,biography,website" : "id,name,about,website";
       const result = await read(resourceId, fields);

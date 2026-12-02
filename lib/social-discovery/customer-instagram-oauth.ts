@@ -164,12 +164,13 @@ export async function getCustomerInstagram(customerId: string) {
     const context = await authorizeCustomer(customerId);
     if (!context) return null;
     const { data, error } = await createExecutionServiceClient().from("igw_meta_customer_bindings")
-      .select("username, access_until").eq("organization_id", context.organizationId).eq("customer_id", customerId)
+      .select("username, resource_id, access_until").eq("organization_id", context.organizationId).eq("customer_id", customerId)
       .eq("resource_kind", "instagram").maybeSingle();
     if (error) return { status: "unavailable" as const };
     if (!data) return { status: "unconnected" as const };
     const active = Date.parse(data.access_until ?? "") > Date.now() + 300_000;
-    return { status: active ? "connected" as const : "expired" as const, username: data.username as string | null };
+    return { status: active ? "connected" as const : "expired" as const, username: data.username as string | null,
+      resourceId: data.resource_id as string, accessUntil: data.access_until as string | null };
   } catch {
     return { status: "unavailable" as const };
   }
