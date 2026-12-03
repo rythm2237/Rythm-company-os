@@ -218,8 +218,23 @@ footer { display: flex; justify-content: space-between; gap: 20px; margin-top: 2
 #signup-error:focus-visible { outline: 3px solid #3155c8; outline-offset: 3px; }
 main[tabindex="-1"], [role="main"][tabindex="-1"] { scroll-margin-block-start: 84px; }
 
-/* W20: reserve a separate logo row on compact auth routes. */
-@media (max-width: 600px) {
-  .auth-route > .auth-home-link { top: max(16px, env(safe-area-inset-top)); left: 24px; }
-  .auth-route .auth-shell { padding-top: max(76px, calc(60px + env(safe-area-inset-top))); }
+/* W20: keep branding in normal flow on auth routes. Tall signup forms
+   must never sit under the home link, including tablet and zoomed layouts. */
+.auth-route {
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at top, #fff 0, #f3f5f8 50%);
+}
+.auth-route > .auth-home-link {
+  position: relative;
+  top: auto;
+  left: auto;
+  align-self: flex-start;
+  margin-block-start: max(16px, env(safe-area-inset-top));
+  margin-inline: 24px;
+}
+.auth-route > .auth-shell {
+  flex: 1 0 auto;
+  min-height: 0;
+  background: transparent;
 }
