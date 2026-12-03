@@ -110,7 +110,7 @@ export async function observeW20Workspace(page,app){
     for(const route of ["/crm","/projects","/meetings","/billing"]){
       const steps=[];
       if(width<=1100 && ["/crm","/projects"].includes(route)){
-        steps.push(await activate(page,page.locator(\'.app-mobile-bottom a[href="\'+route+\'"]\')));
+        steps.push(await activate(page,page.locator(`.app-mobile-bottom a[href="${route}"]`)));
       } else if(width<=1100){
         steps.push(await activate(page,page.locator(".app-mobile-header button")));
         await page.getByRole("dialog",{name:"RYTHM workspace navigation"}).waitFor();
