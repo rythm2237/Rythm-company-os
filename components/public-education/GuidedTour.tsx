@@ -133,8 +133,9 @@ export default function GuidedTour() {
 
   useLayoutEffect(() => {
     if (!ready || tourState === "closed") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
+    const currentDialog = dialogRef.current;
+    if (!currentDialog) return;
+    const dialog: HTMLDivElement = currentDialog;
     const outside = [
       ...Array.from(dialog.parentElement?.querySelectorAll<HTMLElement>(":scope > .marketing-stage, :scope > .marketing-sidebar, :scope > .marketing-mobile-backdrop") ?? []),
       ...Array.from(document.querySelectorAll<HTMLElement>(".skip-link")),
