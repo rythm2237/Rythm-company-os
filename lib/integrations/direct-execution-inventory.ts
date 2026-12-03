@@ -17,7 +17,20 @@ export type DirectExecutionInventoryItem = {
   reviewPoint: string;
 };
 
+export const CUSTOMER_INSTAGRAM_OAUTH_PATH = "lib/social-discovery/customer-instagram-oauth.ts";
+
 export const DIRECT_EXECUTION_INVENTORY: DirectExecutionInventoryItem[] = [
+  {
+    path: CUSTOMER_INSTAGRAM_OAUTH_PATH,
+    classification: ["B", "D"],
+    disposition: "platform_control_boundary",
+    owner: "Integration Gateway",
+    scope: "Owner-initiated Meta OAuth code exchange and read-only verification of the allowlisted Instagram test account",
+    risk: "External authorization and provider credential issuance",
+    reason: "The preview checks the signed customer context and organization before saving the verified grant. This boundary cannot perform operational provider actions.",
+    migrationPlan: "Keep OAuth on the control plane; any operational actions require registered adapters and capabilities.",
+    reviewPoint: "Every change to supported assets, OAuth permissions, or credential storage",
+  },
   {
     path: "lib/integrations/computer-use/runtime.ts",
     classification: ["B", "D", "H"],
