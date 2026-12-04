@@ -37,6 +37,8 @@ async function audit(page,width,route,steps){
   evidence.push(row);
   if(doc.scrollWidth>doc.width+1)failures.push({width,route,issue:"Document horizontal overflow"});
   if(violations.length)failures.push({width,route,issue:"axe violations",rules:violations.map(v=>v.id)});
+  const unsupportedLabels=axe.incomplete.filter(v=>v.id==="aria-prohibited-attr").flatMap(v=>v.nodes).filter(n=>n.target.some(selector=>typeof selector==="string"&&/workspace-company-badge|company-pyramid-root/.test(selector)));
+  if(unsupportedLabels.length)failures.push({width,route,issue:"Company label semantics require review",targets:unsupportedLabels.map(n=>n.target)});
   save();
 }
 async function checkSize(page,width,height,work){
