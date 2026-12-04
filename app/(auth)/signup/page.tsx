@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { createAuthServerClient } from "@/lib/supabase/auth-server";
 import { signInWithOAuth } from "../oauth-actions";
 import { signup } from "./actions";
+import SignupError from "./SignupError";
 import { commercialSetupPath, commercialSignupPath, selectedCommercialOffer } from "@/lib/commercial/selection";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export default async function SignupPage({ searchParams }: Props) {
           {selectedTemplate ? <p className="security-note">Your selected Ready Company will remain selected through setup and activation.</p> : null}
         </div>
 
-        {params.error ? <p className="form-error" role="alert">{params.error}</p> : null}
+        {params.error ? <SignupError message={params.error} /> : null}
         {params.message ? <p className="form-success" role="status">{params.message}</p> : null}
 
         {user ? (
@@ -53,7 +54,7 @@ export default async function SignupPage({ searchParams }: Props) {
           </div>
         ) : (
           <>
-            <div style={{ display: "grid", gap: 10, marginTop: 24 }} aria-label="Social account options">
+            <div style={{ display: "grid", gap: 10, marginTop: 24 }} role="group" aria-label="Social account options">
               <form action={signInWithOAuth}>
                 <input type="hidden" name="provider" value="google" />
                 <input type="hidden" name="source" value="signup" />
@@ -65,13 +66,13 @@ export default async function SignupPage({ searchParams }: Props) {
               </form>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 22, color: "#788296", fontSize: ".78rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 22, color: "#596579", fontSize: ".78rem" }}>
               <span style={{ height: 1, background: "#e1e5ec", flex: 1 }} />
               <span>or create with work email</span>
               <span style={{ height: 1, background: "#e1e5ec", flex: 1 }} />
             </div>
 
-            <form action={signup} className="auth-form">
+            <form action={signup} className="auth-form" aria-label="Create account with work email" aria-describedby={params.error ? "signup-error" : undefined}>
               <input type="hidden" name="productCode" value={selectedProduct} />
               <input type="hidden" name="templateKey" value={selectedTemplate} />
               <label>Full name<input name="fullName" autoComplete="name" required minLength={2} maxLength={120}/></label>

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import RythmBrandLogo from "@/components/brand/RythmBrandLogo";
 import GuidedTour from "@/components/public-education/GuidedTour";
 import PublicEducationProvider, { usePublicEducation } from "@/components/public-education/PublicEducationProvider";
@@ -97,12 +97,72 @@ type PublicShellProps = Readonly<{ children: React.ReactNode }>;
 function PublicShellFrame({ children }: PublicShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const restoreMenuFocus = useRef(false);
+  function closeMobileNavigation() {
+    restoreMenuFocus.current = true;
+    setMobileOpen(false);
+  }
+
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const [showGuide, setShowGuide] = useState(false);
   const { copy, locale, tourState, experienceMode, openTour, setExperienceMode } = usePublicEducation();
   const demoRoute = pathname === "/demo";
   const immersive = demoRoute && experienceMode;
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
+  useLayoutEffect(() => {
+    if (!mobileOpen) {
+      if (!restoreMenuFocus.current) return;
+      restoreMenuFocus.current = false;
+      const frame = requestAnimationFrame(() => {
+        const trigger = sidebarRef.current?.parentElement?.querySelector<HTMLButtonElement>(".marketing-mobile-header button");
+        if (trigger && window.matchMedia("(max-width: 1100px)").matches) trigger.focus({preventScroll:true});
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    const sidebar = sidebarRef.current;
+    const shell = sidebar?.parentElement;
+    if (!sidebar || !shell) return;
+    const media = window.matchMedia("(max-width: 1100px)");
+    if (!media.matches) { setMobileOpen(false); return; }
+    const outside = [
+      ...Array.from(shell.children).filter(element => element !== sidebar && !element.classList.contains("marketing-mobile-backdrop")),
+      ...Array.from(document.querySelectorAll(".skip-link")),
+    ].filter((element): element is HTMLElement => element instanceof HTMLElement);
+    const previous = outside.map(element => ({element, inert: element.inert}));
+    outside.forEach(element => { element.inert = true; });
+    const focusable = () => Array.from(sidebar.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), [tabindex]'
+    )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+    const focusSidebar = () => {
+      const close = sidebar.querySelector<HTMLElement>(".marketing-sidebar-close");
+      (close && focusable().includes(close) ? close : focusable()[0] ?? sidebar).focus({preventScroll:true});
+      if (!sidebar.contains(document.activeElement)) sidebar.focus({preventScroll:true});
+    };
+    focusSidebar();
+    const focusFrame = requestAnimationFrame(() => { if (!sidebar.contains(document.activeElement)) focusSidebar(); });
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); restoreMenuFocus.current = true; setMobileOpen(false); return; }
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0], last = items[items.length - 1];
+      if (!first || !last) { event.preventDefault(); return; }
+      if (event.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    const resize = () => { if (!media.matches) setMobileOpen(false); };
+    document.addEventListener("keydown", handleKey);
+    media.addEventListener("change", resize);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      document.removeEventListener("keydown", handleKey);
+      media.removeEventListener("change", resize);
+      previous.forEach(({element, inert}) => { element.inert = inert; });
+    };
+  }, [mobileOpen]);
   useEffect(() => { if (experienceMode && !demoRoute) setExperienceMode(false); }, [demoRoute, experienceMode, setExperienceMode]);
   useEffect(() => { if (immersive) setMobileOpen(false); }, [immersive]);
   useEffect(() => {
@@ -128,11 +188,11 @@ function PublicShellFrame({ children }: PublicShellProps) {
 
   return (
     <div className={`marketing-shell${mobileOpen ? " is-navigation-open" : ""}${showGuide && tourState !== "closed" ? " is-guide-open" : ""}${immersive ? " is-experience-mode" : ""}`}>
-      <button className="marketing-mobile-backdrop" type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />
-      <aside className="marketing-sidebar" id="public-navigation">
+      <button className="marketing-mobile-backdrop" type="button" tabIndex={-1} aria-hidden="true" aria-label="Close navigation" onClick={closeMobileNavigation} />
+      <div ref={sidebarRef} className="marketing-sidebar" id="public-navigation" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined} aria-label={mobileOpen ? "Public navigation menu" : undefined} tabIndex={mobileOpen ? -1 : undefined}>
         <div className="marketing-sidebar-topline">
           <Link className="marketing-brand" href="/" aria-label="RYTHM home"><RythmBrandLogo priority variant="inverse" /></Link>
-          <Button className="marketing-sidebar-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation">×</Button>
+          <Button className="marketing-sidebar-close" type="button" onClick={closeMobileNavigation} aria-label="Close navigation">×</Button>
         </div>
         <nav className="marketing-sidebar-navigation" aria-label="Public navigation">
           {NAVIGATION_GROUPS.map((group) => (
@@ -153,7 +213,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
           </div>
 
         </div>
-      </aside>
+      </div>
       <div className="marketing-stage">
         {!immersive && !demoRoute && tourState === "closed" ? (
           <Button className="marketing-guide-launcher marketing-guide-floating" type="button" onClick={handleOpenTour} dir={copy.direction} lang={locale}>
