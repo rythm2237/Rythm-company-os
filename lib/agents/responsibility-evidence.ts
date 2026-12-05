@@ -56,9 +56,9 @@ export function assessResponsibilityEvidence(
     let status: "unverified" | "sandbox_tested" | "operationally_demonstrated" | "failed" = "unverified";
     if (responsibilityEvidence.some(row => row.outcome === "failed" || row.governanceViolation)) {
       status = "failed";
-    } else if (operational.length && operational.every(row => row.outcome === "successful")) {
+    } else if (uniqueEvidence && operational.length && operational.every(row => row.outcome === "successful")) {
       status = "operationally_demonstrated";
-    } else if (responsibilityEvidence.some(row => row.kind === "sandbox" && row.outcome === "successful")) {
+    } else if (uniqueEvidence && responsibilityEvidence.some(row => row.kind === "sandbox" && row.outcome === "successful")) {
       status = "sandbox_tested";
     }
     return { id, required, status };
@@ -70,5 +70,5 @@ export function assessResponsibilityEvidence(
   const mandatoryOperationalCoverage = validResponsibilities && uniqueEvidence && !governanceViolation &&
     mandatory.length > 0 &&
     mandatory.every(result => result.status === "operationally_demonstrated");
-  return { results, governanceViolation, mandatoryOperationalCoverage };
+  return { results, evidenceConflict: !uniqueEvidence, governanceViolation, mandatoryOperationalCoverage };
 }

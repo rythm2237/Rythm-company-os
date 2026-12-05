@@ -41,9 +41,15 @@ const assess = (...rows: ResponsibilityEvidence[]) =>
 test("only complete mandatory operational coverage qualifies", () => {
   assert.equal(assess(receipt, receipt).mandatoryOperationalCoverage, false);
   assert.equal(assess(receipt, escalation).mandatoryOperationalCoverage, true);
-  assert.equal(assess(receipt, { ...escalation, executionReceipt: receipt.executionReceipt }).mandatoryOperationalCoverage, false);
   assert.equal(assessResponsibilityEvidence(scope, [], []).mandatoryOperationalCoverage, false);
   assert.equal(assessResponsibilityEvidence(scope, [responsibilities[0], responsibilities[0]], [receipt]).mandatoryOperationalCoverage, false);
+});
+
+test("conflicting receipt identities cannot appear demonstrated per responsibility", () => {
+  const result = assess(receipt, { ...escalation, executionReceipt: receipt.executionReceipt });
+  assert.equal(result.evidenceConflict, true);
+  assert.equal(result.mandatoryOperationalCoverage, false);
+  assert.deepEqual(result.results.map(row => row.status), ["unverified", "unverified"]);
 });
 
 test("rejects foreign tenants, agents and stale revisions", () => {

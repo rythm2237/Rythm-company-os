@@ -44,6 +44,7 @@ The following rows map source-defined role families to candidate case outcomes. 
 The readiness migration contains both successful-plus-mixed and PASS-plus-CONDITIONAL_PASS branches. The source checks aggregate assignments by agent. The position contract FK supplies a historical link, while the aggregate query lacks a current-contract and responsibility predicate. The task action records generated output as a successful candidate outcome and marks it pending review through the existing RPC. The fleet and promotion runtimes each reuse the configured model for generation and judging. Existing readiness validation checks source strings.
 
 The candidate evaluator in `lib/agents/responsibility-evidence.ts` is a shadow-only unit. It distinguishes sandbox and operational evidence, requires current organization, agent, specification, contract, policy and implementation scope, and blocks complete coverage when a mandatory responsibility lacks qualifying evidence. It does not retrieve records, authenticate reviewers, grant permissions or promote an agent. The next adapter must verify receipt integrity and conflicts, bind independent reviewers, apply an evidence freshness window and handle remediation of prior failures before wiring any runtime consumer.
+ An independent code review found that recurring receipt identities could block aggregate coverage while individual duties appeared demonstrated. The candidate now reports a conflict and suppresses positive duty classifications on conflicting inputs.
 
 ## RA04 CRM baseline
 
@@ -66,5 +67,5 @@ See [work packages](work-packages.md) for gates, execution prompts and rollback.
 - `npm run test:phase2` passed 28 execution-gateway checks.
 - `npx tsc --noEmit --incremental false` exited successfully.
 - `node --import tsx scripts/validate-enterprise-crm-sql.ts` passed the existing local PostgreSQL fixture suites for enterprise CRM, sales, connected records and W11. These suites exercised synthetic records only. No hosted CRM account or live agent was exercised.
-- `node --test scripts/test-responsibility-evidence.mts` passed four shadow evaluator cases.
+- `node --test scripts/test-responsibility-evidence.mts` passed five shadow evaluator cases.
 - Agent Architect `python3 -m unittest discover -s scripts -p 'test_*.py' -v` passed 24 cases after reconstructing the required pinned fixtures. Initial local execution omitted two required sample files and failed with missing-file errors.
