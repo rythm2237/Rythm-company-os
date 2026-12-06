@@ -50,35 +50,42 @@ export async function startProjectExecutionWithoutGlobalGate(
   const executionNo = Number(latest.data?.execution_no ?? 0) + 1;
   const now = new Date().toISOString();
 
-  const execution = await supabase
-    .from("project_executions")
-    .insert({
-      organization_id: organizationId,
-      project_id: projectId,
+  const executionFields = {
+    organization_id: organizationId,
+    project_id: projectId,
+    roadmap_id: roadmap.id,
+    execution_no: executionNo,
+    // The worker only claims queued/running executions. Keep this paused until
+    // every task and its approval gate has been persisted successfully.
+    status: "paused",
+    execution_context: {
+      project_code: project.data.project_code,
+      autonomy_mode: project.data.autonomy_mode,
+      readiness_at_start: Number(project.data.readiness_score ?? 0),
+      global_readiness_gate: false,
       roadmap_id: roadmap.id,
-      execution_no: executionNo,
-      // The worker only claims queued/running executions. Keep this paused until
-      // every task and its approval gate has been persisted successfully.
-      status: "paused",
-      execution_context: {
-        project_code: project.data.project_code,
-        autonomy_mode: project.data.autonomy_mode,
-        readiness_at_start: Number(project.data.readiness_score ?? 0),
-        global_readiness_gate: false,
-        roadmap_id: roadmap.id,
-        roadmap_version: roadmap.version,
-      },
-      plan_snapshot: {
-        roadmap: { id: roadmap.id, version: roadmap.version, title: roadmap.title, phases: roadmap.phases },
-        tasks,
-      },
-      budget_snapshot: { ai_budget_usd: project.data.budget_cap_usd },
-      started_by_user_id: userId,
-      started_at: now,
-      last_heartbeat_at: now,
-    })
+      roadmap_version: roadmap.version,
+    },
+    plan_snapshot: {
+      roadmap: { id: roadmap.id, version: roadmap.version, title: roadmap.title, phases: roadmap.phases },
+      tasks,
+    },
+    budget_snapshot: { ai_budget_usd: project.data.budget_cap_usd },
+    started_by_user_id: userId,
+    started_at: now,
+    last_heartbeat_at: now,
+  };
+  const insertExecution = (attestInitiator: boolean) => supabase
+    .from("project_executions")
+    .insert(attestInitiator ? { ...executionFields, crm_initiator_verified: true } : executionFields)
     .select("id,execution_no,status,roadmap_id")
     .single();
+  let execution = await insertExecution(true);
+  // PostgREST rejects an unknown column before executing the INSERT.
+  // During cutover, allow an unattested execution while the schema cache catches up.
+  if (execution.error?.code === "PGRST204" && execution.error.message.includes("crm_initiator_verified")) {
+    execution = await insertExecution(false);
+  }
 
   if (execution.error || !execution.data) {
     throw new Error(execution.error?.message || "Unable to create project execution.");
