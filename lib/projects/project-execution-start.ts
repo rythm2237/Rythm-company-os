@@ -75,11 +75,14 @@ export async function startProjectExecutionWithoutGlobalGate(
     started_at: now,
     last_heartbeat_at: now,
   };
-  const insertExecution = (attestInitiator: boolean) => supabase
-    .from("project_executions")
-    .insert(attestInitiator ? { ...executionFields, crm_initiator_verified: true } : executionFields)
-    .select("id,execution_no,status,roadmap_id")
-    .single();
+  const insertExecution = (attestInitiator: boolean) => {
+    const row: typeof executionFields & { crm_initiator_verified?: boolean } = { ...executionFields };
+    if (attestInitiator) row.crm_initiator_verified = true;
+    return supabase.from("project_executions")
+      .insert(row)
+      .select("id,execution_no,status,roadmap_id")
+      .single();
+  };
   let execution = await insertExecution(true);
   // PostgREST rejects an unknown column before executing the INSERT.
   // During cutover, allow an unattested execution while the schema cache catches up.
