@@ -6,7 +6,7 @@ import { devices } from "playwright";
 // Called only from the W10 disposable Supabase journey, after its synthetic
 // company is fully provisioned. All accounts and records are thrown away.
 export async function verifyW11RoleBrowser({
-  browser, ownerPage, admin, memberClient, memberEmail, memberPassword,
+  browser, ownerPage, admin, ownerClient, memberClient, memberEmail, memberPassword,
   memberId, ownerId, organizationId, customerId, customerName, contractId,
   contractNumber, projectId, profile,
 }) {
@@ -158,6 +158,35 @@ export async function verifyW11RoleBrowser({
       .eq("enabled",true).neq("agent_code","RYTHM-COMMS").limit(1),"Find enabled synthetic Agency agent");
     check(agents.length===1,"agent test uses enabled same-tenant specialist");
     const agentId=agents[0].id;
+    const execution=ok(await admin.from("project_executions").insert({
+      organization_id:organizationId,project_id:projectId,execution_no:9001,
+      started_by_user_id:ownerId,status:"paused",
+    }).select("id,crm_initiator_verified").single(),"Create synthetic legacy execution");
+    check(execution.crm_initiator_verified===false,"unattested execution defaults to no CRM access");
+    const visibleExecution=ok(await ownerClient.from("project_executions").select("id")
+      .eq("id",execution.id).single(),"Owner retains execution read access");
+    check(visibleExecution.id===execution.id,"owner can read own execution");
+    const reassign=await ownerClient.from("project_executions")
+      .update({started_by_user_id:memberId,crm_initiator_verified:true}).eq("id",execution.id);
+    check(reassign.error?.code==="42501","PostgREST prevents an owner from rewriting initiator provenance");
+    const insert=await ownerClient.from("project_executions").insert({
+      organization_id:organizationId,project_id:projectId,execution_no:9002,
+      started_by_user_id:memberId,crm_initiator_verified:true,status:"paused",
+    });
+    check(insert.error?.code==="42501","PostgREST prevents an owner from inserting attested provenance");
+    const task=await ownerClient.from("project_task_runs").insert({
+      organization_id:organizationId,project_id:projectId,execution_id:execution.id,
+      task_key:"ra04-fixture",title:"Synthetic CRM task",idempotency_key:"ra04-"+execution.id,
+    });
+    check(task.error?.code==="42501","PostgREST prevents attaching a task to someone else's execution");
+    const control=await ownerPage.request.post(app+"/api/projects/control",{
+      data:{projectId,action:"cancel"},
+    });
+    check(control.ok(),"owner's server-side project control stays available");
+    const cancelled=ok(await admin.from("project_executions").select("status")
+      .eq("id",execution.id).single(),"Read controlled execution status");
+    check(cancelled.status==="cancelled","server-side control persists execution cancellation");
+
     const unauthorizedAgent = await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
       p_include_contracts:true,p_include_finance:true,

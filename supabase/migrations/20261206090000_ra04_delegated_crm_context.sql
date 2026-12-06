@@ -1,5 +1,16 @@
 begin;
 
+-- Only the reviewed server-side start path can attest the execution initiator.
+alter table public.project_executions
+  add column crm_initiator_verified boolean not null default false;
+
+-- Remove the legacy owner-write paths. Existing tenant read policies remain.
+drop policy if exists project_executions_owner_write on public.project_executions;
+drop policy if exists project_task_runs_owner_write on public.project_task_runs;
+revoke insert, update, delete, truncate on public.project_executions, public.project_task_runs
+  from public, anon, authenticated;
+grant select, insert, update, delete on public.project_executions, public.project_task_runs to service_role;
+
 create or replace function public.crm_agent_customer_context(p_organization_id uuid,p_customer_id uuid,p_agent_id uuid,p_user_id uuid default null,p_include_contracts boolean default false,p_include_finance boolean default false) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare result jsonb;begin

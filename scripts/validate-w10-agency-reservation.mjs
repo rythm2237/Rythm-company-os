@@ -670,7 +670,7 @@ try {
       writeFileSync("test-results/w10-evidence.json", JSON.stringify(evidence, null, 2));
       if (process.env.W11_ROLE_BROWSER === "true") {
         const checks = await verifyW11RoleBrowser({
-          browser, ownerPage:page, admin, memberClient, memberEmail, memberPassword,
+          browser, ownerPage:page, admin, ownerClient, memberClient, memberEmail, memberPassword,
           memberId:member.id, ownerId:user.id, organizationId:org.id,
           customerId, customerName, contractId:contract.id, contractNumber, projectId, profile,
         });

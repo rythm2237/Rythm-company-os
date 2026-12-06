@@ -43,7 +43,28 @@ try{
  await db.exec(tableFrom("supabase/migrations/20260822173000_company_structure_workforce_communications.sql","notifications"));
  await db.exec(readFileSync("supabase/migrations/20261022153241_shared_enterprise_crm.sql","utf8"));
  await db.exec(readFileSync("supabase/migrations/20261119174000_w11_crm_relationship_invariants.sql","utf8"));
+ const projectSchema="supabase/migrations/20260912203000_project_operating_system.sql";
+ await db.exec("create table public.action_items(id uuid primary key); create table public.approval_requests(id uuid primary key); create table public.project_connection_bindings(id uuid primary key)");
+ for(const table of ["project_executions","project_task_runs"]){
+  await db.exec(tableFrom(projectSchema,table));
+  await db.exec(`alter table ${table} enable row level security;
+    grant select, insert, update, delete on ${table} to authenticated;
+    create policy ${table}_member_read on ${table} for select to authenticated using (public.is_org_member(organization_id));
+    create policy ${table}_owner_write on ${table} for all to authenticated using (public.is_org_owner(organization_id)) with check (public.is_org_owner(organization_id));`);
+ }
+ const execution=id(91);
+ await asUser(owner,`insert into project_executions(id,organization_id,project_id,execution_no,started_by_user_id) values('${execution}','${org}','${project}',1,'${owner}') returning id`);
  await db.exec(readFileSync("supabase/migrations/20261206090000_ra04_delegated_crm_context.sql","utf8"));
+ assert.equal(await asUser(owner,`select crm_initiator_verified from project_executions where id='${execution}'`),false);
+ await denied(owner,`update project_executions set started_by_user_id='${member}' where id='${execution}' returning id`);
+ await denied(owner,`insert into project_executions(organization_id,project_id,execution_no,started_by_user_id,crm_initiator_verified) values('${org}','${project}',2,'${member}',true) returning id`);
+ const taskInsert=`insert into project_task_runs(organization_id,project_id,execution_id,task_key,title,idempotency_key) values('${org}','${project}','${execution}','ra04','Synthetic task','fixture-ra04') returning id`;
+ await denied(owner,taskInsert);
+ await db.exec("set role service_role");
+ const task=await value(taskInsert);
+ assert.equal(await value(`update project_task_runs set status='cancelled' where id='${task}' returning status`),"cancelled");
+ assert.equal(await value(`update project_executions set status='paused' where id='${execution}' returning status`),"paused");
+ await db.exec("reset role");
  assert.equal(await value(`select crm_reconciliation_required from projects where id='${project}'`),true,"Legacy owners must remain unassigned");
  await asUser(owner,`insert into crm_accounts(id,organization_id,name) values('${customer}','${org}','Customer') returning id`);
  assert.equal(await asUser(member,"select count(*)::int from crm_accounts"),1);
