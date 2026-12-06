@@ -165,11 +165,18 @@ export async function verifyW11RoleBrowser({
     check(Boolean(unauthorizedAgent.error),"agent with no domain grants cannot retrieve sensitive context");
     const agentCustomer=await grant("agent",agentId,"customer.read","customer",customerId);
     const agentContract=await grant("agent",agentId,"contract.read","customer",customerId);
-    const operationalWithoutHuman=ok(await admin.rpc("crm_agent_customer_context",{
+    const operationalWithoutHuman=await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:null,
       p_include_contracts:false,p_include_finance:false,
-    }),"Unassigned operational-only agent context");
-    check(operationalWithoutHuman.id===customerId,"operational agent facts work without initiating user");
+    });
+    check(Boolean(operationalWithoutHuman.error),"delegated CRM cannot use a missing initiating user");
+    const withoutHumanCustomer=await admin.rpc("crm_agent_customer_context",{
+      p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:memberId,
+      p_include_contracts:false,p_include_finance:false,
+    });
+    check(Boolean(withoutHumanCustomer.error),"agent grant cannot replace a user's customer.read");
+    const ownerCustomer=await grant("user",ownerId,"customer.read","customer",customerId);
+    const viewerCustomer=await grant("user",memberId,"customer.read","customer",customerId);
     const permittedAgent=ok(await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
       p_include_contracts:true,p_include_finance:false,
@@ -204,6 +211,8 @@ export async function verifyW11RoleBrowser({
     });
     check(Boolean(afterAgentRevoke.error),"revoked agent finance grant fails closed");
     await revoke(ownerFinance);
+    await revoke(viewerCustomer);
+    await revoke(ownerCustomer);
     await revoke(agentContract);
     await revoke(agentCustomer);
 

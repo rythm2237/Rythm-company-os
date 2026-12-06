@@ -43,6 +43,7 @@ try{
  await db.exec(tableFrom("supabase/migrations/20260822173000_company_structure_workforce_communications.sql","notifications"));
  await db.exec(readFileSync("supabase/migrations/20261022153241_shared_enterprise_crm.sql","utf8"));
  await db.exec(readFileSync("supabase/migrations/20261119174000_w11_crm_relationship_invariants.sql","utf8"));
+ await db.exec(readFileSync("supabase/migrations/20261206090000_ra04_delegated_crm_context.sql","utf8"));
  assert.equal(await value(`select crm_reconciliation_required from projects where id='${project}'`),true,"Legacy owners must remain unassigned");
  await asUser(owner,`insert into crm_accounts(id,organization_id,name) values('${customer}','${org}','Customer') returning id`);
  assert.equal(await asUser(member,"select count(*)::int from crm_accounts"),1);
@@ -105,14 +106,22 @@ try{
  assert.equal(Number(await value(`select sum(amount) from finance_transactions where invoice_id='${invoice}'`)),100);
  await denied(member,`select crm_record_invoice_payment('${invoice}',1,'receipt-key-3')`);
  await denied(owner,`select crm_agent_customer_context('${org}','${customer}','${agent}','${owner}',false,false)`);
+ const delegatedRead=(user:string,agentId=agent)=>value(`select crm_agent_customer_context('${org}','${customer}','${agentId}','${user}',false,false)`);
+ await grant("customer.read",member,"user","customer",customer);
+ await db.exec("set role service_role");
+ await assert.rejects(()=>delegatedRead(member),/Customer authorization/);
+ await db.exec("reset role");
  await grant("customer.read",agent,"agent","customer",customer);
  await db.exec("set role service_role");
- await assert.rejects(
-  ()=>value(`select crm_agent_customer_context('${org}','${customer}','${agent}',null,false,true)`),
-  /Initiating human authorization required for confidential CRM context/
+ for(const confidential of [false,true]) await assert.rejects(
+  ()=>value(`select crm_agent_customer_context('${org}','${customer}','${agent}',null,false,${confidential})`),
+  /Initiating human authorization required for CRM context/
  );
+ await assert.rejects(()=>delegatedRead(owner),/Customer authorization/);
+ await assert.rejects(()=>delegatedRead(outsider),/Customer authorization/);
  const agentContext=await value(`select crm_agent_customer_context('${org}','${customer}','${agent}','${member}',false,false)`);
  assert.equal((agentContext as {name:string}).name,"Customer");
+ assert.deepEqual(Object.keys(agentContext as object).sort(),["id","industry","name","preferred_language","status"]);
  await assert.rejects(()=>value(`select crm_agent_customer_context('${org}','${customer}','${agent}','${member}',false,true)`),/Finance authorization/);
  await db.exec("reset role");
  await grant("finance.read",agent,"agent","customer",customer);
@@ -123,6 +132,10 @@ try{
  await db.exec("set role service_role");
  const authorizedContext=await value(`select crm_agent_customer_context('${org}','${customer}','${agent}','${member}',false,true)`);
  assert.equal((authorizedContext as {invoices:unknown[]}).invoices.length,1,"Both user and agent explicitly authorized");
+ await db.exec("reset role");
+ await asUser(owner,`update crm_access_grants set revoked_at=now() where principal_id='${member}' and capability='customer.read' and resource_id='${customer}' returning id`);
+ await db.exec("set role service_role");
+ await assert.rejects(()=>delegatedRead(member),/Customer authorization/);
  await db.exec("reset role");
  assert.ok(Number(await value("select count(*)::int from notifications"))>=3,"Assignment stakeholders notified");
  await denied(member,`select budget_cap_usd from projects where id='${project}'`);

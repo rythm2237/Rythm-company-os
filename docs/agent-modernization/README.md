@@ -48,7 +48,11 @@ The candidate evaluator in `lib/agents/responsibility-evidence.ts` is a shadow-o
 
 ## RA04 CRM baseline
 
-W11 explicitly documents an agent-only route for the limited operational projection. Its SQL grants the RPC to the service role. The shared caller derives the user from a project execution scoped to organization and project, and disables confidential fields. This establishes intentional SQL semantics. Whether each upstream trigger is authorized to use that path remains an open policy/caller question. Keep delegated human execution and autonomous agent execution explicit in the future adapter. Begin with synthetic read-only evidence and separately authorize contact mutations.
+The owner approved dual authorization for human-initiated CRM work. The RA04 migration keeps the existing service-only RPC signature and requires current scope-matching `customer.read` grants for the active initiating user and enabled agent. Contract and finance projections still require their own grants from both principals. The project caller derives the initiator from the organization- and project-scoped execution. It skips context when that identity is absent. Scheduled continuation can still run without CRM context; automation needs separate workflow authorization before it can read CRM data.
+
+The SQL fixture applies W11 and RA04 in migration order and checks denial with either grant missing, missing human, foreign membership and revoked human grant. Successful delegated reads contain only the operational projection unless the relevant confidential grants exist. The browser fixture checks the same boundaries via the service RPC on disposable Supabase. No contact writes or paid agent calls were added.
+
+Rollout requires a synthetic rehearsal followed by owner release approval. Inventory existing delegated grants before deployment. Apply the migration before the application so older workers are covered by the database boundary. Reverting the application alone preserves the stricter database policy. If the owner explicitly approves restoring the prior SQL policy, use a forward migration containing W11's previous function definition and its service-only grants. Do not edit the applied migration ledger.
 
 ## OpenAI decision
 
