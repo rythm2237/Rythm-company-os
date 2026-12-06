@@ -74,6 +74,7 @@ export async function startProjectExecutionWithoutGlobalGate(
       },
       budget_snapshot: { ai_budget_usd: project.data.budget_cap_usd },
       started_by_user_id: userId,
+      crm_initiator_verified: true,
       started_at: now,
       last_heartbeat_at: now,
     })

@@ -219,7 +219,7 @@ jobs:
           # Paid acceptance evidence is archived; routine CI must not spend.
           W10_LIVE_AI: 'false'
           W19_DISCOVERY_TEST: 'true'
-          W11_ROLE_BROWSER: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' }}
+          W11_ROLE_BROWSER: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' || github.head_ref == 'feat/ra-agent-modernization' }}
           W10_PROVIDER_KEY: ''
         run: |
           set -euo pipefail
