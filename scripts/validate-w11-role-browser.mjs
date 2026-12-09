@@ -165,11 +165,31 @@ export async function verifyW11RoleBrowser({
     check(Boolean(unauthorizedAgent.error),"agent with no domain grants cannot retrieve sensitive context");
     const agentCustomer=await grant("agent",agentId,"customer.read","customer",customerId);
     const agentContract=await grant("agent",agentId,"contract.read","customer",customerId);
-    const operationalWithoutHuman=ok(await admin.rpc("crm_agent_customer_context",{
+    // RA04 requires an initiating human even for operational-only context.
+    const operationalWithoutHuman=await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:null,
       p_include_contracts:false,p_include_finance:false,
-    }),"Unassigned operational-only agent context");
-    check(operationalWithoutHuman.id===customerId,"operational agent facts work without initiating user");
+    });
+    check(operationalWithoutHuman.error?.code==="P0001" &&
+      operationalWithoutHuman.error?.message==="Initiating human authorization required for CRM context",
+      "RA04 denies operational agent context without initiating human");
+    // RA04 uses has_capability (explicit grants), not the Owner UI shortcut.
+    const missingHumanCustomer=await admin.rpc("crm_agent_customer_context",{
+      p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
+      p_include_contracts:false,p_include_finance:false,
+    });
+    check(missingHumanCustomer.error?.code==="P0001" &&
+      missingHumanCustomer.error?.message==="Customer authorization required",
+      "Owner role alone does not substitute for an explicit delegated customer grant");
+    const ownerCustomer=await grant("user",ownerId,"customer.read","customer",customerId);
+    const ownerContract=await grant("user",ownerId,"contract.read","customer",customerId);
+    const operationalWithHuman=ok(await admin.rpc("crm_agent_customer_context",{
+      p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
+      p_include_contracts:false,p_include_finance:false,
+    }),"Operational-only context with authorized initiating Owner");
+    check(operationalWithHuman.id===customerId &&
+      !Object.hasOwn(operationalWithHuman,"contracts") && !Object.hasOwn(operationalWithHuman,"invoices"),
+      "RA04 authorized operational context excludes contract and finance payloads");
     const permittedAgent=ok(await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
       p_include_contracts:true,p_include_finance:false,
@@ -185,12 +205,16 @@ export async function verifyW11RoleBrowser({
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:null,
       p_include_contracts:true,p_include_finance:true,
     });
-    check(Boolean(nullHumanConfidential.error),"agent finance grant cannot bypass missing initiating human");
+    check(nullHumanConfidential.error?.code==="P0001" && nullHumanConfidential.error?.message==="Initiating human authorization required for CRM context","agent finance grant cannot bypass missing initiating human");
+    const memberCustomer=await grant("user",memberId,"customer.read","customer",customerId);
     const withoutHumanFinance=await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:memberId,
       p_include_contracts:false,p_include_finance:true,
     });
-    check(Boolean(withoutHumanFinance.error),"agent grant cannot bypass initiating viewer missing finance permission");
+    check(withoutHumanFinance.error?.code==="P0001" &&
+      withoutHumanFinance.error?.message==="Finance authorization required",
+      "agent grant cannot bypass initiating viewer missing finance permission");
+    await revoke(memberCustomer);
     const ownerFinance=await grant("user",ownerId,"finance.read","customer",customerId);
     const permittedFinanceAgent=ok(await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
@@ -204,6 +228,15 @@ export async function verifyW11RoleBrowser({
     });
     check(Boolean(afterAgentRevoke.error),"revoked agent finance grant fails closed");
     await revoke(ownerFinance);
+    await revoke(ownerContract);
+    await revoke(ownerCustomer);
+    const afterHumanRevoke=await admin.rpc("crm_agent_customer_context",{
+      p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
+      p_include_contracts:false,p_include_finance:false,
+    });
+    check(afterHumanRevoke.error?.code==="P0001" &&
+      afterHumanRevoke.error?.message==="Customer authorization required",
+      "revoked initiating human customer grant fails closed even with agent grant");
     await revoke(agentContract);
     await revoke(agentCustomer);
 

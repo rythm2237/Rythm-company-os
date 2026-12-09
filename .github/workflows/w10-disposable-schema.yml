@@ -11,6 +11,8 @@ on:
       - 'app/(app)/company/profile/discovery/**'
       - 'lib/business-discovery.ts'
       - 'scripts/validate-w20-real-journey.mjs'
+      - 'scripts/w21-*.sql'
+      - 'scripts/fixtures/w21-real-fks-local.sql'
 permissions:
   contents: read
 jobs:
@@ -193,8 +195,16 @@ jobs:
           test -f scripts/fixtures/w13-real-queue-local.sql
           psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
             -v ON_ERROR_STOP=1 -f scripts/fixtures/w13-real-queue-local.sql
+      - name: W21 nine FK validations and negative rehearsal (disposable local PostgreSQL)
+        if: ${{ github.head_ref == 'w21-validate-tenant-fks' }}
+        run: |
+          set -euo pipefail
+          db='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
+          psql "$db" -v ON_ERROR_STOP=1 -f scripts/w21-fk-preflight.sql
+          psql "$db" -v ON_ERROR_STOP=1 -f scripts/fixtures/w21-real-fks-local.sql
+          psql "$db" -v ON_ERROR_STOP=1 -f scripts/w21-fk-preflight.sql
       - name: W11 real CRM relational invariant and restricted-member RLS (disposable local PostgreSQL)
-        if: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' }}
+        if: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' || github.head_ref == 'w21-validate-tenant-fks' }}
         run: |
           set -euo pipefail
           test -f scripts/fixtures/w11-real-crm-local.sql
@@ -224,7 +234,7 @@ jobs:
           W10_LIVE_AI: 'false'
           W19_DISCOVERY_TEST: 'true'
           W20_REAL_JOURNEY: ${{ github.head_ref == 'w20-navigation-accessibility' }}
-          W11_ROLE_BROWSER: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' }}
+          W11_ROLE_BROWSER: ${{ github.head_ref == 'pilot/w11-crm-contract-accountability' || github.head_ref == 'w21-validate-tenant-fks' }}
           W10_PROVIDER_KEY: ''
         run: |
           set -euo pipefail

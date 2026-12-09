@@ -33,7 +33,8 @@
       "main": false,
       "feature/igw-social-website": false,
       "w19-progressive-business-discovery": false,
-      "w20-navigation-accessibility": false
+      "w20-navigation-accessibility": false,
+      "w21-validate-tenant-fks": false
     }
   }
 }
