@@ -1,0 +1,37 @@
+name: W20 controlled navigation comparison
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/validate-w20-comparison.mjs'
+      - '.github/workflows/w20-comparison.yml'
+      - 'components/product-nav/**'
+      - 'app/**.css'
+permissions:
+  contents: read
+jobs:
+  comparison:
+    if: github.event.pull_request.number == 475 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compare exact baseline and candidate UI
+        env:
+          CRM_BROWSER_CHANNEL: chrome
+        run: node scripts/validate-w20-comparison.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w20-controlled-comparison
+          path: test-results/w20-comparison
+          if-no-files-found: error

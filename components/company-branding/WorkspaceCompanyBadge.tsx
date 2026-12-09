@@ -35,5 +35,5 @@ export default function WorkspaceCompanyBadge({ organizationId, name, version }:
     const observer = new MutationObserver(attach); observer.observe(stage, { childList: true, subtree: true });
     return () => { observer.disconnect(); detach(); };
   }, [pathname, organizationId]);
-  return host ? createPortal(<div className="workspace-company-badge" aria-label={`Current company: ${name}`}><span title={name}>{name}</span><CompanyLogo organizationId={organizationId} name={name} version={version} /></div>, host) : null;
+  return host ? createPortal(<div className="workspace-company-badge" role="group" aria-label={`Current company: ${name}`}><span title={name}>{name}</span><CompanyLogo organizationId={organizationId} name={name} version={version} /></div>, host) : null;
 }

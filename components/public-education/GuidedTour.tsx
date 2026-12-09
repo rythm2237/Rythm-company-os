@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/Button";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import RythmBrandMark from "@/components/brand/RythmBrandMark";
 import { trackPublicExperienceEvent } from "@/lib/analytics/public-events";
 import { TOUR_STEPS } from "@/lib/public-education/types";
@@ -107,53 +107,75 @@ export default function GuidedTour() {
     if (tourState === "active" && pathname !== "/demo") router.push("/demo");
   }, [pathname, router, tourState]);
 
-  useEffect(() => {
+  // A launcher can unmount when the prompt opens or the tour moves into Demo.
+  // Do not move focus on an ordinary first visit; restore it only after an open tour.
+  useLayoutEffect(() => {
+    if (!ready) return;
     if (tourState !== "closed") {
       if (!returnFocusRef.current) returnFocusRef.current = document.activeElement as HTMLElement | null;
       return;
     }
-
-    const returnTarget = returnFocusRef.current;
+    const previous = returnFocusRef.current;
     returnFocusRef.current = null;
-    const restoreTimer = window.setTimeout(() => {
-      if (returnTarget?.isConnected) returnTarget.focus();
-    }, 0);
-    return () => window.clearTimeout(restoreTimer);
-  }, [tourState]);
+    if (!previous) return;
+    const restoreFrame = requestAnimationFrame(() => {
+      const visible = (element: HTMLElement) => element.isConnected && !element.closest("[inert]") && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+      const launchers = Array.from(document.querySelectorAll<HTMLElement>(".demo-guide-entry, .marketing-guide-launcher, .demo-education-toolbar button"));
+      const target = previous !== document.body && visible(previous) ? previous : launchers.find(visible);
+      if (target) target.focus({preventScroll:true});
+      else {
+        const main = document.querySelector<HTMLElement>("main");
+        if (main) { main.setAttribute("tabindex","-1"); main.focus({preventScroll:true}); }
+      }
+    });
+    return () => cancelAnimationFrame(restoreFrame);
+  }, [ready, tourState]);
 
-  useEffect(() => {
-    if (tourState === "closed") return;
-
-    const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 60);
+  useLayoutEffect(() => {
+    if (!ready || tourState === "closed") return;
+    const currentDialog = dialogRef.current;
+    if (!currentDialog) return;
+    const dialog: HTMLDivElement = currentDialog;
+    const outside = [
+      ...Array.from(dialog.parentElement?.querySelectorAll<HTMLElement>(":scope > .marketing-stage, :scope > .marketing-sidebar, :scope > .marketing-mobile-backdrop") ?? []),
+      ...Array.from(document.querySelectorAll<HTMLElement>(".skip-link")),
+    ];
+    const previous = outside.map(element => ({element,inert:element.inert}));
+    outside.forEach(element => { element.inert = true; });
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      "button:not([disabled]), a[href], select:not([disabled]), [tabindex]",
+    )).filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+    dialog.focus({preventScroll:true});
+    const focusFrame = requestAnimationFrame(() => {
+      if (!dialog.contains(document.activeElement)) dialog.focus({preventScroll:true});
+    });
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.preventDefault();
         dismissTour();
         return;
       }
-      if (event.key !== "Tab" || !dialogRef.current) return;
-
-      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
-        "button:not([disabled]), a[href], select:not([disabled]), [tabindex]:not([tabindex='-1'])",
-      ));
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0], last = items[items.length - 1];
+      if (!first || !last) { event.preventDefault(); return; }
+      const atDialog = document.activeElement === dialog || !dialog.contains(document.activeElement);
+      if (event.shiftKey && (document.activeElement === first || atDialog)) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialogRef.current)) {
+      } else if (!event.shiftKey && (document.activeElement === last || atDialog)) {
         event.preventDefault();
         first.focus();
       }
     }
-
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
+      cancelAnimationFrame(focusFrame);
       window.removeEventListener("keydown", handleKeyDown);
+      previous.forEach(({element,inert}) => { element.inert = inert; });
     };
-  }, [dismissTour, tourState]);
+  }, [dismissTour, ready, tourState]);
 
   useEffect(() => {
     if (tourState !== "active") {
@@ -295,7 +317,8 @@ export default function GuidedTour() {
       <button
         className={`marketing-guide-scrim${tourState === "active" && spotlightRect ? " has-spotlight" : ""}`}
         type="button"
-        aria-label={copy.ui.close}
+        aria-hidden="true"
+        tabIndex={-1}
         onClick={close}
       />
       {tourState === "active" && spotlightRect ? (

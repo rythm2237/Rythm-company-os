@@ -107,6 +107,17 @@ jobs:
       - run: node scripts/validate-crm-experience-browser.mjs
         env:
           CRM_BROWSER_CHANNEL: chrome
+      - name: Install pinned axe-core for W20 browser checks
+        run: npm install --prefix "$RUNNER_TEMP/w20-axe" --no-save --package-lock=false --ignore-scripts axe-core@4.10.3
+      - name: W20 navigation browser component checks
+        env:
+          CRM_BROWSER_CHANNEL: chrome
+        run: W20_AXE_PATH="$RUNNER_TEMP/w20-axe/node_modules/axe-core/axe.min.js" node scripts/validate-w20-navigation-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w20-navigation-browser-evidence
+          path: test-results/w20
       - uses: actions/upload-artifact@v4
         if: always()
         with:

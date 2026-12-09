@@ -32,7 +32,8 @@
     "deploymentEnabled": {
       "main": false,
       "feature/igw-social-website": false,
-      "w19-progressive-business-discovery": false
+      "w19-progressive-business-discovery": false,
+      "w20-navigation-accessibility": false
     }
   }
 }
