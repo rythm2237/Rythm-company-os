@@ -165,11 +165,21 @@ export async function verifyW11RoleBrowser({
     check(Boolean(unauthorizedAgent.error),"agent with no domain grants cannot retrieve sensitive context");
     const agentCustomer=await grant("agent",agentId,"customer.read","customer",customerId);
     const agentContract=await grant("agent",agentId,"contract.read","customer",customerId);
-    const operationalWithoutHuman=ok(await admin.rpc("crm_agent_customer_context",{
+    // RA04 requires an initiating human even for operational-only context.
+    const operationalWithoutHuman=await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:null,
       p_include_contracts:false,p_include_finance:false,
-    }),"Unassigned operational-only agent context");
-    check(operationalWithoutHuman.id===customerId,"operational agent facts work without initiating user");
+    });
+    check(operationalWithoutHuman.error?.code==="P0001" &&
+      operationalWithoutHuman.error?.message==="Initiating human authorization required for CRM context",
+      "RA04 denies operational agent context without initiating human");
+    const operationalWithHuman=ok(await admin.rpc("crm_agent_customer_context",{
+      p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
+      p_include_contracts:false,p_include_finance:false,
+    }),"Operational-only context with authorized initiating Owner");
+    check(operationalWithHuman.id===customerId &&
+      !Object.hasOwn(operationalWithHuman,"contracts") && !Object.hasOwn(operationalWithHuman,"invoices"),
+      "RA04 authorized operational context excludes contract and finance payloads");
     const permittedAgent=ok(await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:ownerId,
       p_include_contracts:true,p_include_finance:false,
@@ -185,7 +195,7 @@ export async function verifyW11RoleBrowser({
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:null,
       p_include_contracts:true,p_include_finance:true,
     });
-    check(Boolean(nullHumanConfidential.error),"agent finance grant cannot bypass missing initiating human");
+    check(nullHumanConfidential.error?.code==="P0001" && nullHumanConfidential.error?.message==="Initiating human authorization required for CRM context","agent finance grant cannot bypass missing initiating human");
     const withoutHumanFinance=await admin.rpc("crm_agent_customer_context",{
       p_organization_id:organizationId,p_customer_id:customerId,p_agent_id:agentId,p_user_id:memberId,
       p_include_contracts:false,p_include_finance:true,
