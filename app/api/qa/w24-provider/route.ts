@@ -27,7 +27,7 @@ export async function GET() {
     systemInstructions: "W24 synthetic staging smoke test",
     prompt: "Return the synthetic provider response.",
   }, {
-    loadRollout: async () => ({ mode: "off", reasonCodes: [] }),
+    loadRollout: async () => ({ mode: "off", source: "default", policyVersion: "w24-smoke", killSwitchActive: false, reasonCodes: [] }),
     telemetryWriter: async () => {},
   });
 
