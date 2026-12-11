@@ -18,7 +18,16 @@ try {
     create table public.meetings(id uuid,organization_id uuid,project_id uuid,involvement_mode text);
     create table public.project_autonomous_meeting_jobs(id uuid,organization_id uuid,project_id uuid,meeting_id uuid,status text,next_attempt_at timestamptz,lease_expires_at timestamptz,created_at timestamptz,lease_owner text,attempt_count int,updated_at timestamptz);
   `);
-  await db.exec(await readFile("supabase/migrations/20261118144000_internal_review_dispatch_continuation.sql", "utf8"));
+  const target = process.argv[2] ?? "repository";
+  assert.ok(["repository", "staging-snapshot"].includes(target), "Unknown queue test target");
+  if (target === "staging-snapshot") {
+    const migration = await readFile("supabase/migrations/20260912205000_project_os_scheduler_hardening.sql", "utf8");
+    const definition = migration.match(/^create or replace function public\.claim_project_task_runs_v1\([\s\S]*?^end \$\$;/m)?.[0];
+    assert.ok(definition, "Missing staging queue function definition");
+    await db.exec(definition);
+  } else {
+    await db.exec(await readFile("supabase/migrations/20261118144000_internal_review_dispatch_continuation.sql", "utf8"));
+  }
 
   async function claim(worker, limit = 6) {
     return (await db.query("select id, organization_id from public.claim_project_task_runs_v1($1,$2,240)", [worker, limit])).rows;
@@ -73,7 +82,7 @@ try {
     assert.deepEqual((await claim("w24-retry-worker")).map(task => task.id), [retryId]);
     assert.deepEqual(await claim("w24-overlap-worker"), []);
     timings.sort((a,b)=>a-b);
-    console.log(JSON.stringify({environment:"local embedded PostgreSQL",organizations,burst,
+    console.log(JSON.stringify({environment:"local embedded PostgreSQL",target,organizations,burst,
       uniqueClaims:seen.size,companiesServed:served.size,claimBatches:timings.length,
       claimP95Ms:Number(timings[Math.ceil(timings.length*0.95)-1].toFixed(2)),
       earlyRetry:0,dueRetry:1,duplicateClaims:0}));
