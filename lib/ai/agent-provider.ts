@@ -271,6 +271,7 @@ async function runWithOpenAI(input: ConcreteRunInput) {
     return {
       outputText: "Synthetic W24 provider response.",
       actualModel: input.model,
+      usage: { inputTokens: 0, outputTokens: 0 },
       providerLatencyMs: 0,
     } satisfies ProviderExecutionResult;
   }
