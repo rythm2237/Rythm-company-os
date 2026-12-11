@@ -88,7 +88,16 @@ jobs:
               unwrap(await admin.from('organization_members').delete()
                 .eq('organization_id',organizationId).eq('user_id',userId), 'remove fixture membership');
               unwrap(await admin.from('organizations').delete().eq('id',organizationId).eq('slug',slug), 'remove fixture organization');
-              unwrap(await admin.auth.admin.deleteUser(userId), 'remove fixture identity');
+              await actor.auth.signOut({scope:'global'});
+              const deletion = await admin.auth.admin.deleteUser(userId);
+              if (deletion.error) {
+                const quarantined = unwrap(await admin.auth.admin.updateUserById(userId,
+                  {ban_duration:'876000h'}), 'quarantine synthetic identity');
+                assert.equal(quarantined.user.id, userId);
+                const retry = await actor.auth.signInWithPassword({email,password});
+                assert.ok(retry.error && !retry.data.session, 'Quarantined fixture must not authenticate');
+                console.log('PASS undeletable synthetic identity quarantined');
+              }
               assert.deepEqual(unwrap(await admin.from('organizations').select('id')
                 .eq('id',organizationId), 'verify fixture cleanup'), []);
               console.log('PASS scoped fixture cleanup');
