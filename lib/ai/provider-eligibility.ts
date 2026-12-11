@@ -1,4 +1,5 @@
 import type { AgentProvider } from "@/lib/agent-builder";
+import { isW24Preview } from "@/lib/ai/w24-preview";
 
 export type ProviderEligibility = {
   provider: AgentProvider;
@@ -27,7 +28,8 @@ export function getProviderEligibility(
 ): ProviderEligibility {
   const registered = REGISTERED_PROVIDERS.has(provider);
   const technicallySupported = TECHNICALLY_SUPPORTED_PROVIDERS.has(provider);
-  const environmentEnabled = Boolean(providerKey(provider, environment)?.trim());
+  const environmentEnabled = Boolean(providerKey(provider, environment)?.trim())
+    || (provider === "openai" && runtimeEnvironment !== "production" && isW24Preview(environment));
   const productionApproved = PRODUCTION_APPROVED_PROVIDERS.has(provider);
   const production = runtimeEnvironment === "production";
   const reasonCodes: string[] = [];

@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { isW24Preview } from "@/lib/ai/w24-preview";
 import type { AgentProvider } from "@/lib/agent-builder";
 import { escalationDecision, routeRequestV2 } from "@/lib/ai/adaptive-router";
 import type { AiGatewayAttachment, AiProviderAdapter, ProviderExecutionInput, ProviderExecutionResult, ProviderInstructionInput, ProviderUsage } from "@/lib/ai/gateway-contracts";
@@ -266,6 +267,14 @@ function openAIUserContent(input: ConcreteRunInput, includeBinary: boolean) {
 }
 
 async function runWithOpenAI(input: ConcreteRunInput) {
+  if (isW24Preview()) {
+    return {
+      outputText: "Synthetic W24 provider response.",
+      actualModel: input.model,
+      providerLatencyMs: 0,
+    } satisfies ProviderExecutionResult;
+  }
+
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OpenAI is not configured.");
   const client = new OpenAI({ apiKey });
