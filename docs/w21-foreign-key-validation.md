@@ -1,4 +1,17 @@
-# W21 — DATA-01 release candidate (2026-12-09)
+# W21 — DATA-01 (2026-12-09 to 2026-12-11)
+
+## Final acceptance — 2026-12-11 UTC
+
+**W21 CLOSED / Production validation PASS (9/9).** W18 NO-GO, W35, W06 #453 and W20 residual accessibility gates remain unchanged. Owner explicitly authorized only these nine validations on 2026-12-11 after safety review, no customer data changes, no RLS edits, no application deployment. Earlier status below is historical.
+
+- Source PR #478 merged as 0d2dfa2249d1280ed0e8256833992b051b7874e3; tested head 8bd607932d606623895d30518e51d12f6af42b7d. CI 48315021413 and disposable PostgreSQL 48315021355 passed; all 9 installed FK validations twice, negative historical fixture, W11 SQL and 48 desktop + 48 mobile browser/Auth/RLS checks. No live AI provider calls. No claim of hosted CRM browser testing after Production change.
+- Production preflight 2026-12-11 07:16:47 UTC: postgres full visibility, all five child tables empty, all nine violations and cross-tenant key matches zero; all seven CRM release blockers zero; no waiting or conflicting relation locks observed; 9/9 affected relations RLS enabled. No human legacy correction required. Verified historical W09 recoverable development baseline; no fresh backup/PITR independently confirmed. Scoped risk decision: metadata-only validation of already enforced constraints on empty child tables, under existing pre-customer policy; no backup gate waived for real customers. No new backup or restore run, no measured lock duration.
+- Supabase apply_migration returned success. Authoritative ledger: 20261211071708 / w21_validate_tenant_fks. Stored statements array length 1; SQL exactly (byte-for-byte as returned) matches scripts/w21-validate-tenant-fks.sql blob d5b417f4e28c54c94d51e42349370605d2802cac. This is the tracked source for the applied migration; do not replay, repair or rewrite the ledger. CLI-generated canonical migration-file reconciliation remains separate from W21 runtime acceptance; no db push until full history mapping (including RA04) is reviewed.
+- Production post-check 2026-12-11 07:17:25 UTC: nine specified convalidated=true; total public FKs 571 validated + 9 pending -> 580 validated + 0 pending. All nine zero violations, zero child rows, seven CRM blockers zero. No legacy record updates or deletions. Full-visibility role retained. Before/after identical hashes: table ACL efdb56d842c63a1cc9239ffcf6a6be79; policies db0fa7aae57fddca592f84ebc6a995df; RA04 function definitions/ACL e99435a7f79942d927020a397420ff30; FK shape excluding validation flag 830ae8d2a2e7b30ee0acaf848931a4e3. No waiting or conflicting relation locks at post-check.
+- Live Production deployment unchanged: 9e2a9d315c897211dfcf03ad8dfb9498fa3eec2e, READY, dpl_dPLJ2PvgwbQJ49PTY2bHqUxhvAZH. main deployment hold preserved; Feature Flags API inventory previously 403, not independently verified. No hosted staging mutation, AI Roadmap availability change, customer activation or application deployment by W21. No release authorization implied.
+- Post-commit rollback: no UNVALIDATE shortcut; do not drop/recreate FKs or directly edit catalog. Retain valid constraints; forward fix or separate approved exceptional recovery only. Existing W09/W18 recovery and legal constraints remain.
+
+## Historical candidate record — 2026-12-09
 
 Status: read-only Production preflight PASS; candidate rehearsal pending; W18 NO-GO. No hosted database changes, data corrections, merge or deployment authorized.
 
