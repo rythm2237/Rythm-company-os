@@ -1,0 +1,147 @@
+name: W24 hosted CRM 100 organizations
+on:
+  push:
+    branches: [qa/w24-staging-capacity]
+    paths: [.github/workflows/w24-crm-100.yml]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    environment: w02-staging
+    timeout-minutes: 40
+    env:
+      STAGING_URL: ${{ vars.W02_STAGING_SUPABASE_URL }}
+      STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
+      STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
+      VERCEL_BYPASS: ${{ secrets.W24_VERCEL_BYPASS_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Measure 100 synthetic organizations at bounded arrival rate
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {randomUUID, randomBytes} from 'node:crypto';
+          import {createClient} from '@supabase/supabase-js';
+
+          const staging = 'https://viqjdgohtxqkrdgwtull.supabase.co';
+          const target = 'https://project-ct86j-959tp2hq9-ytalashti-7156s-projects.vercel.app';
+          assert.equal(process.env.STAGING_URL, staging);
+          for (const key of ['STAGING_PUBLIC_KEY', 'STAGING_ADMIN_KEY', 'VERCEL_BYPASS']) {
+            assert.ok(process.env[key]?.trim(), 'Missing ' + key);
+          }
+          function request(path, cookie) {
+            const headers = {'x-vercel-protection-bypass': process.env.VERCEL_BYPASS};
+            if (cookie) headers.cookie = cookie;
+            return fetch(target + path, {headers, redirect: 'manual', signal: AbortSignal.timeout(15000)});
+          }
+          function unwrap(result, step) {
+            if (result.error) throw new Error(step + ' failed: ' + (result.error.code || 'Supabase error'));
+            return result.data;
+          }
+
+          const health = await request('/api/health');
+          assert.equal(health.status, 200, 'Protected health check HTTP status');
+          const readiness = await health.json();
+          assert.equal(readiness.runtime.environment, 'preview');
+          assert.equal(readiness.runtime.openai, 'pending');
+          assert.equal(readiness.readiness.externalActionsLocked, true);
+          assert.equal(readiness.readiness.database, true);
+          assert.equal((await request('/api/crm/leads')).status, 401);
+          console.log('PASS protected Preview, locked external actions, anonymous CRM denied');
+
+          const options = {auth:{persistSession:false, autoRefreshToken:false}};
+          const admin = createClient(staging, process.env.STAGING_ADMIN_KEY, options);
+          const fixtures = [];
+          const errors = [];
+          const timings = [];
+          async function provision() {
+            const id = randomUUID();
+            const slug = 'w24-' + id;
+            const email = slug + '@example.invalid';
+            const password = randomBytes(32).toString('base64url');
+            const actor = createClient(staging, process.env.STAGING_PUBLIC_KEY, options);
+            const created = unwrap(await admin.auth.admin.createUser({email,password,email_confirm:true,
+              user_metadata:{w24_fixture:slug}}), 'create fixture');
+            const userId = created.user.id;
+            const fixture = {id,slug,email,password,actor,userId};
+            fixtures.push(fixture);
+            unwrap(await admin.from('organizations').insert({id,name:slug,slug,
+              owner_user_id:userId,status:'draft'}), 'create organization');
+            unwrap(await admin.from('organization_members').upsert({organization_id:id,
+              user_id:userId,role:'owner',membership_status:'active'},
+              {onConflict:'organization_id,user_id'}), 'create membership');
+            const auth = unwrap(await actor.auth.signInWithPassword({email,password}), 'authenticate fixture');
+            assert.equal(auth.user.id, userId);
+
+            const encoded = 'base64-' + Buffer.from(JSON.stringify(auth.session)).toString('base64url');
+            const name = 'sb-viqjdgohtxqkrdgwtull-auth-token';
+            fixture.cookie = encoded.match(/.{1,3000}/g).map((part,i) => name + '.' + i + '=' + part).join('; ');
+          }
+          async function readCrm(fixture) {
+            const start = performance.now();
+            const leads = await request('/api/crm/leads',fixture.cookie);
+            assert.equal(leads.status,200,'Authenticated CRM response');
+            assert.deepEqual((await leads.json()).data,[],'Fixture CRM must be empty');
+            return performance.now() - start;
+          }
+          async function cleanup(fixture) {
+            const {id,slug,actor,userId} = fixture;
+            unwrap(await admin.from('organization_members').delete()
+              .eq('organization_id',id).eq('user_id',userId), 'remove membership');
+            unwrap(await admin.from('organizations').delete().eq('id',id).eq('slug',slug), 'remove organization');
+            await actor.auth.signOut({scope:'global'});
+            const deletion = await admin.auth.admin.deleteUser(userId);
+            if (deletion.error) {
+              const banned = unwrap(await admin.auth.admin.updateUserById(userId,
+                {ban_duration:'876000h'}),'quarantine synthetic identity');
+              assert.equal(banned.user.id,userId);
+              assert.ok(Date.parse(banned.user.banned_until)>Date.now());
+            }
+            assert.deepEqual(unwrap(await admin.from('organizations').select('id').eq('id',id),
+              'verify cleanup'),[]);
+          }
+          try {
+            for(let i=0;i<100;i++) {
+              if(i>0) await new Promise(resolve=>setTimeout(resolve,11000));
+              await provision();
+              if((i+1)%10===0) console.log('Provisioned '+(i+1)+' synthetic organizations');
+            }
+            for(const fixture of fixtures) await readCrm(fixture);
+            const arrivalCount = 125;
+            const intervalMs = 480;
+            const startedAt = performance.now();
+            let inFlight = 0;
+            const arrived = await Promise.all(Array.from({length:arrivalCount},(_,i) =>
+              new Promise(resolve => setTimeout(resolve, i*intervalMs)).then(async () => {
+                if(errors.length || inFlight>=8) return false;
+                inFlight++;
+                try { timings.push(await readCrm(fixtures[i%fixtures.length])); }
+                catch(error) { errors.push(error); }
+                finally { inFlight--; }
+                return true;
+              })));
+            const quantile = fraction => Math.round(timings.toSorted((a,b)=>a-b)[Math.ceil(fraction*timings.length)-1]);
+            console.log(JSON.stringify({profile:'CRM read only',organizations:fixtures.length,
+              scheduled:arrivalCount,started:arrived.filter(Boolean).length,completed:timings.length,
+              dropped:arrived.filter(result=>!result).length,errors:errors.length,
+              elapsedMs:Math.round(performance.now()-startedAt),
+              p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)}));
+            if(errors.length) throw errors[0];
+            assert.equal(timings.length,arrivalCount,'Every scheduled CRM check must complete');
+          } finally {
+            const cleanupErrors = [];
+            for(const fixture of fixtures) {
+              try { await cleanup(fixture); }
+              catch(error) { cleanupErrors.push(error); }
+            }
+            if(cleanupErrors.length) throw new AggregateError(cleanupErrors,'W24 fixture cleanup failed');
+            console.log('PASS cleanup for '+fixtures.length+' synthetic organizations');
+          }
+          JS
