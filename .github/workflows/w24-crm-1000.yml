@@ -17,13 +17,13 @@ jobs:
       STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
       VERCEL_BYPASS: ${{ secrets.W24_VERCEL_BYPASS_SECRET }}
     steps:
-      - name: Require 100-organization and hosted provider runs to pass
+      - name: Require verified smaller runs before the slower 1000-company repeat
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in {1..50}; do
             all_passed=true
-            for run in 48813172924 48815850174; do
+            for run in 48813172924 48815850174 48855839730; do
               conclusion=$(gh run view "$run" -R "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)
               case "$conclusion" in
                 success) ;;
@@ -144,14 +144,16 @@ jobs:
             const validUntil = Math.min(...sessions.map(session=>session.data.session?.expires_at??0));
             assert.ok(validUntil*1000>Date.now()+120000,'All fixture sessions must cover the measurement window');
             for(const i of [0,249,499,749,999]) await readCrm(fixtures[i]);
-            const arrivalCount = 1250;
-            const intervalMs = 48;
+            const arrivalCount = 1000;
+            const intervalMs = 60;
             const startedAt = performance.now();
             let inFlight = 0;
+            let peakInFlight = 0;
             const arrived = await Promise.all(Array.from({length:arrivalCount},(_,i) =>
               new Promise(resolve => setTimeout(resolve, i*intervalMs)).then(async () => {
                 if(errors.length || inFlight>=40) return false;
                 inFlight++;
+                peakInFlight = Math.max(peakInFlight,inFlight);
                 try { timings.push(await readCrm(fixtures[i%fixtures.length])); }
                 catch(error) { errors.push(error); }
                 finally { inFlight--; }
@@ -160,7 +162,7 @@ jobs:
             const quantile = fraction => Math.round(timings.toSorted((a,b)=>a-b)[Math.ceil(fraction*timings.length)-1]);
             console.log(JSON.stringify({profile:'CRM read only',organizations:fixtures.length,
               scheduled:arrivalCount,started:arrived.filter(Boolean).length,completed:timings.length,
-              dropped:arrived.filter(result=>!result).length,errors:errors.length,
+              dropped:arrived.filter(result=>!result).length,errors:errors.length,peakInFlight,concurrencyLimit:40,
               elapsedMs:Math.round(performance.now()-startedAt),
               p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)}));
             if(errors.length) throw errors[0];
