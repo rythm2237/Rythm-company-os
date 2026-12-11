@@ -9,7 +9,7 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     environment: w02-staging
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       STAGING_URL: ${{ vars.W02_STAGING_SUPABASE_URL }}
       STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
@@ -46,15 +46,16 @@ jobs:
             return result.data;
           }
 
-          let health;
-          for(let attempt=0;attempt<42;attempt++){
-            health = await request('/api/health').catch(()=>undefined);
-            if(health?.ok) break;
+          let readiness;
+          for(let attempt=0;attempt<90;attempt++){
+            const health = await request('/api/health').catch(()=>undefined);
+            if(health?.ok && health.headers.get('content-type')?.includes('application/json')){
+              const candidate = await health.json();
+              if(candidate.runtime?.environment === 'preview'){ readiness = candidate; break; }
+            }
             await new Promise(resolve=>setTimeout(resolve,10000));
           }
-          assert.ok(health,'Preview did not respond');
-          assert.equal(health.status, 200, 'Protected health check HTTP status');
-          const readiness = await health.json();
+          assert.ok(readiness,'Preview health did not return the application JSON contract');
           assert.equal(readiness.runtime.environment, 'preview');
           assert.equal(readiness.runtime.openai, 'pending');
           assert.equal(readiness.readiness.externalActionsLocked, true);
