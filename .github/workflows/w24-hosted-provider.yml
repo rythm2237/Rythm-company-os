@@ -31,7 +31,7 @@ jobs:
           import {createClient} from '@supabase/supabase-js';
 
           const staging = 'https://viqjdgohtxqkrdgwtull.supabase.co';
-          const target = 'https://project-ct86j-imvljmx37-ytalashti-7156s-projects.vercel.app';
+          const target = 'https://project-ct86j-q68s5hsmw-ytalashti-7156s-projects.vercel.app';
           assert.equal(process.env.STAGING_URL, staging);
           for (const key of ['STAGING_PUBLIC_KEY', 'STAGING_ADMIN_KEY', 'VERCEL_BYPASS']) {
             assert.ok(process.env[key]?.trim(), 'Missing ' + key);
