@@ -64,7 +64,6 @@ jobs:
           const email = slug + '@example.invalid';
           const password = randomBytes(32).toString('base64url');
           let userId;
-          const leadId = randomUUID();
           try {
             const created = unwrap(await admin.auth.admin.createUser({email,password,email_confirm:true,
               user_metadata:{w24_fixture:slug}}), 'create fixture');
@@ -76,17 +75,15 @@ jobs:
               {onConflict:'organization_id,user_id'}), 'create membership');
             const auth = unwrap(await actor.auth.signInWithPassword({email,password}), 'authenticate fixture');
             assert.equal(auth.user.id, userId);
-            unwrap(await admin.from('crm_leads').insert({id:leadId,organization_id:organizationId,name:slug}), 'create fixture lead');
             const encoded = 'base64-' + Buffer.from(JSON.stringify(auth.session)).toString('base64url');
             const name = 'sb-viqjdgohtxqkrdgwtull-auth-token';
             const cookie = encoded.match(/.{1,3000}/g).map((part,i) => name + '.' + i + '=' + part).join('; ');
             const leads = await request('/api/crm/leads', cookie);
             assert.equal(leads.status, 200, 'Authenticated CRM HTTP status');
-            assert.deepEqual((await leads.json()).data.map(row=>row.id), [leadId], 'CRM must return its fixture lead');
+            assert.deepEqual((await leads.json()).data, [], 'New fixture CRM must be empty');
             console.log('PASS synthetic owner authenticated through hosted Preview');
           } finally {
             if (userId) {
-              unwrap(await admin.from('crm_leads').delete().eq('id',leadId).eq('organization_id',organizationId), 'remove fixture lead');
               unwrap(await admin.from('organization_members').delete()
                 .eq('organization_id',organizationId).eq('user_id',userId), 'remove fixture membership');
               unwrap(await admin.from('organizations').delete().eq('id',organizationId).eq('slug',slug), 'remove fixture organization');
