@@ -1,0 +1,97 @@
+name: W24 Preview smoke
+on:
+  push:
+    branches: [qa/w24-staging-capacity]
+    paths: [.github/workflows/w24-preview-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    environment: w02-staging
+    timeout-minutes: 8
+    env:
+      STAGING_URL: ${{ vars.W02_STAGING_SUPABASE_URL }}
+      STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
+      STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
+      VERCEL_BYPASS: ${{ secrets.W24_VERCEL_BYPASS_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Verify protected Preview and disposable organization access
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {randomUUID, randomBytes} from 'node:crypto';
+          import {createClient} from '@supabase/supabase-js';
+
+          const staging = 'https://viqjdgohtxqkrdgwtull.supabase.co';
+          const target = 'https://project-ct86j-959tp2hq9-ytalashti-7156s-projects.vercel.app';
+          assert.equal(process.env.STAGING_URL, staging);
+          for (const key of ['STAGING_PUBLIC_KEY', 'STAGING_ADMIN_KEY', 'VERCEL_BYPASS']) {
+            assert.ok(process.env[key]?.trim(), 'Missing ' + key);
+          }
+          function request(path, cookie) {
+            const headers = {'x-vercel-protection-bypass': process.env.VERCEL_BYPASS};
+            if (cookie) headers.cookie = cookie;
+            return fetch(target + path, {headers, redirect: 'manual', signal: AbortSignal.timeout(15000)});
+          }
+          function unwrap(result, step) {
+            if (result.error) throw new Error(step + ' failed: ' + (result.error.code || 'Supabase error'));
+            return result.data;
+          }
+
+          const health = await request('/api/health');
+          assert.equal(health.status, 200, 'Protected health check HTTP status');
+          const readiness = await health.json();
+          assert.equal(readiness.runtime.environment, 'preview');
+          assert.equal(readiness.runtime.openai, 'pending');
+          assert.equal(readiness.readiness.externalActionsLocked, true);
+          assert.equal(readiness.readiness.database, true);
+          assert.equal((await request('/api/crm/leads')).status, 401);
+          console.log('PASS protected Preview, locked external actions, anonymous CRM denied');
+
+          const options = {auth:{persistSession:false, autoRefreshToken:false}};
+          const admin = createClient(staging, process.env.STAGING_ADMIN_KEY, options);
+          const actor = createClient(staging, process.env.STAGING_PUBLIC_KEY, options);
+          const organizationId = randomUUID();
+          const slug = 'w24-' + organizationId;
+          const email = slug + '@example.invalid';
+          const password = randomBytes(32).toString('base64url');
+          let userId;
+          try {
+            const created = unwrap(await admin.auth.admin.createUser({email,password,email_confirm:true,
+              user_metadata:{w24_fixture:slug}}), 'create fixture');
+            userId = created.user.id;
+            unwrap(await admin.from('organizations').insert({id:organizationId,name:slug,slug,
+              owner_user_id:userId,status:'draft'}), 'create organization');
+            unwrap(await admin.from('organization_members').upsert({organization_id:organizationId,
+              user_id:userId,role:'owner',membership_status:'active'},
+              {onConflict:'organization_id,user_id'}), 'create membership');
+            const auth = unwrap(await actor.auth.signInWithPassword({email,password}), 'authenticate fixture');
+            assert.equal(auth.user.id, userId);
+            unwrap(await actor.rpc('set_active_organization',{target_org_id:organizationId}), 'activate fixture');
+            const encoded = 'base64-' + Buffer.from(JSON.stringify(auth.session)).toString('base64url');
+            const name = 'sb-viqjdgohtxqkrdgwtull-auth-token';
+            const cookie = encoded.match(/.{1,3000}/g).map((part,i) => name + '.' + i + '=' + part).join('; ');
+            const leads = await request('/api/crm/leads', cookie);
+            assert.equal(leads.status, 200, 'Authenticated CRM HTTP status');
+            assert.deepEqual((await leads.json()).data, [], 'New fixture CRM must be empty');
+            console.log('PASS synthetic owner authenticated through hosted Preview');
+          } finally {
+            if (userId) {
+              unwrap(await admin.from('organization_members').delete()
+                .eq('organization_id',organizationId).eq('user_id',userId), 'remove fixture membership');
+              unwrap(await admin.from('organizations').delete().eq('id',organizationId).eq('slug',slug), 'remove fixture organization');
+              unwrap(await admin.auth.admin.deleteUser(userId), 'remove fixture identity');
+              assert.deepEqual(unwrap(await admin.from('organizations').select('id')
+                .eq('id',organizationId), 'verify fixture cleanup'), []);
+              console.log('PASS scoped fixture cleanup');
+            }
+          }
+          JS
