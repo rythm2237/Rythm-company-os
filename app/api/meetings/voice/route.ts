@@ -40,8 +40,9 @@ export async function POST(request: Request) {
   const { supabase, organizationId, user, entitlement } = auth;
   if (!voicePilotEnabled(organizationId, user.id)) return fail("Voice pilot is unavailable.", 404);
   const config = getRuntimeConfig();
+  const dryRunModel = config.dryRunModel;
   const admin = createServerSupabaseClient();
-  if (!admin || !config.openAIConfigured || !config.dryRunModel || !config.agentExecutionEnabled || config.externalActionsEnabled) {
+  if (!admin || !config.openAIConfigured || !dryRunModel || !config.agentExecutionEnabled || config.externalActionsEnabled) {
     return fail("Voice runtime is unavailable.", 503);
   }
 
@@ -235,7 +236,7 @@ export async function POST(request: Request) {
       mode: "task", maxOutputTokens: 850, timeoutMs: Math.min(config.agentTimeoutMs, 18_000),
       agentPolicy: buildProductionAgentPolicy({ agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance / 2, maxOutputTokens: 850 }),
       tenantPolicy,
-      legacyFallback: { provider: "openai", model: config.dryRunModel, reason: "compatibility" },
+      legacyFallback: { provider: "openai", model: dryRunModel, reason: "compatibility" },
       telemetryPolicy: "required",
     });
     const documents = [
