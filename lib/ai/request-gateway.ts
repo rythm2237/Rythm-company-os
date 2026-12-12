@@ -1,6 +1,8 @@
+import { createTenantRequestLimiter } from "@/lib/ai/tenant-request-limiter";
 import { randomUUID } from "node:crypto";
 import { runAgentDetailed, type RunAgentInput, type RunAgentResult } from "@/lib/ai/agent-provider";
 import { AiGatewayError, normalizeAiGatewayError } from "@/lib/ai/gateway-errors";
+import { checkProviderAttempt, isAiGatewayFeature, providersForJob, validateProviderResult } from "@/lib/ai/provider-routing-policy";
 import { getProviderEligibility } from "@/lib/ai/provider-eligibility";
 import type { AiGatewayRequest, AiGatewayResponse } from "@/lib/ai/gateway-contracts";
 import type { RoutingDecision } from "@/lib/ai/routing-types";
@@ -13,6 +15,7 @@ import { AI_PRICING_VERSION, calculateActualCostUsd } from "@/lib/ai/routing-cos
 import { AI_ROUTER_VERSION, writeRoutingTelemetry, type AiRoutingTelemetryRecord, type AiRoutingTelemetryWriter } from "@/lib/ai/routing-telemetry";
 import { safeErrorMetadata } from "@/lib/security/redaction";
 
+const acquireTenantRequest = createTenantRequestLimiter();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type AiGatewayDependencies = {
@@ -21,9 +24,11 @@ export type AiGatewayDependencies = {
   execute?: (input: RunAgentInput) => Promise<RunAgentResult>;
   telemetryWriter?: AiRoutingTelemetryWriter;
   now?: () => number;
+  acquireTenantRequest?: typeof acquireTenantRequest;
 };
 
 export function validateAiGatewayRequest(request: AiGatewayRequest) {
+  if (!isAiGatewayFeature(request.feature)) throw new AiGatewayError("invalid_request", "Unknown AI job.");
   if (!request.organizationId.trim()) throw new AiGatewayError("invalid_request", "Organization context is required.");
   if (!UUID.test(request.organizationId)) throw new AiGatewayError("invalid_request", "Organization context must be a valid identifier.");
   if (request.correlationId && !UUID.test(request.correlationId)) throw new AiGatewayError("invalid_request", "Correlation ID must be a valid UUID.");
@@ -40,6 +45,9 @@ export function validateAiGatewayRequest(request: AiGatewayRequest) {
   }
   if (!request.prompt.trim()) throw new AiGatewayError("invalid_request", "AI request prompt is required.");
   if (!request.systemInstructions.trim()) throw new AiGatewayError("invalid_request", "AI system instructions are required.");
+  if (request.timeoutMs != null && (!Number.isSafeInteger(request.timeoutMs) || request.timeoutMs <= 0)) {
+    throw new AiGatewayError("invalid_request", "AI timeout must be a positive integer.");
+  }
   if (request.maxOutputTokens != null && (!Number.isInteger(request.maxOutputTokens) || request.maxOutputTokens < 1 || request.maxOutputTokens > 16_000)) {
     throw new AiGatewayError("invalid_request", "AI max output tokens must be an integer between 1 and 16000.");
   }
@@ -59,7 +67,7 @@ function legacyCompatibilityDecision(request: AiGatewayRequest, correlationId: s
   const classified = routeLegacyRequest({
     prompt: request.prompt,
     requestId: correlationId,
-    requestType: request.feature,
+    requestType: request.feature.startsWith("workspace.") ? "internal.unspecified" : request.feature,
     conversationLanguage: request.conversationLanguage,
     attachments: request.attachments?.map(({ mimeType }) => ({ mimeType })),
     contextCharacterCount: request.conversation?.length ?? 0,
@@ -156,23 +164,25 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
   const evaluate = dependencies.evaluateRouting ?? routeRequestV2;
   const execute = dependencies.execute ?? runAgentDetailed;
   const telemetryWriter = dependencies.telemetryWriter ?? writeRoutingTelemetry;
+  const routingFeature = request.feature.startsWith("workspace.") ? "internal.unspecified" : request.feature;
   const rollout = await loadRollout({
     organizationId: request.organizationId,
     environment: runtime.environment,
-    feature: request.feature,
+    feature: routingFeature,
     environmentKillSwitch: process.env.RYTHM_AI_ROUTING_KILL_SWITCH,
   });
 
   const routeInput = {
     prompt: request.prompt,
     requestId: correlationId,
-    requestType: request.feature,
+    requestType: routingFeature,
     conversationLanguage: request.conversationLanguage,
     attachments: request.attachments?.map(({ mimeType }) => ({ mimeType })),
     contextCharacterCount: request.conversation?.length ?? 0,
     agent: request.agentPolicy,
     tenant: request.tenantPolicy,
     runtimeEnvironment: runtime.environment,
+    allowedProviders: providersForJob(request.feature, request.tenantPolicy),
   };
   let proposed: RoutingDecision | null = null;
   let actual: RoutingDecision | null = null;
@@ -218,9 +228,11 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
   }
 
   const routingCompleted = now();
+  let release: (() => void) | undefined;
   try {
     if (preExecutionError) throw preExecutionError;
-    const result = await execute({
+    release = (dependencies.acquireTenantRequest ?? acquireTenantRequest)(request.organizationId);
+    const result = validateProviderResult(await execute({
       provider: request.legacyFallback?.provider,
       model: request.legacyFallback?.model,
       requestId: correlationId,
@@ -235,10 +247,22 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
       agentPolicy: request.agentPolicy,
       tenantPolicy: request.tenantPolicy,
       conversationLanguage: request.conversationLanguage,
+      routeContext: routeInput,
+      singleAttempt: request.feature.startsWith("workspace.") || request.tenantPolicy?.remainingAiAllowance != null
+        || request.tenantPolicy?.aiBudgetLimit != null || request.agentPolicy?.modelPolicy?.maxCostPerRequest != null,
+      beforeProviderAttempt: (decision, input) => checkProviderAttempt(decision, {
+        feature: request.feature,
+        tenant: request.tenantPolicy,
+        agent: request.agentPolicy,
+        maxOutputTokens: input.maxOutputTokens,
+        inputBytes: Buffer.byteLength(input.prompt) + Buffer.byteLength(input.systemInstructions),
+        hasAttachments: Boolean(input.attachments?.length),
+      }),
       authoritativeDecision: rollout.mode === "enforced" ? proposed ?? undefined : compatibility ?? undefined,
       executionPolicyOverride: compatibility ? "legacy_fallback" : undefined,
       onRoutingDecision: async (decision) => {
         actual = decision;
+        if (decision.escalationIndex > 0) reasonCodes.push("same_provider_model_fallback");
         const eligibility = getProviderEligibility(decision.selectedProvider, runtime.environment);
         if (!eligibility.eligible) {
           reasonCodes.push(...eligibility.reasonCodes);
@@ -246,11 +270,11 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
         }
         await request.onRoutingDecision?.(decision);
       },
-    });
+    }));
     actual = result.actualModel && result.actualModel !== result.routingDecision.selectedModel
       ? { ...result.routingDecision, selectedModel: result.actualModel }
       : result.routingDecision;
-    if (result.fallbackUsed) reasonCodes.push("legacy_model_fallback");
+    if (result.executionPolicy === "legacy_fallback") reasonCodes.push("legacy_model_fallback");
     if (result.executionPolicy === "fixed_model") reasonCodes.push("fixed_model_exception");
     const totalLatencyMs = Math.max(0, Math.round(now() - started));
     const gatewayLatencyMs = Math.max(0, totalLatencyMs - result.providerLatencyMs);
@@ -321,6 +345,8 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
         errorClass: normalized.code,
     }, request.telemetryPolicy);
     throw normalized;
+  } finally {
+    release?.();
   }
 }
 

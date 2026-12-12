@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { AgentProvider } from "@/lib/agent-builder";
-import { escalationDecision, routeRequestV2 } from "@/lib/ai/adaptive-router";
+import { escalationDecision, routeRequestV2, RoutingPolicyError, type RouteRequestInput } from "@/lib/ai/adaptive-router";
+import { validateProviderResult } from "@/lib/ai/provider-routing-policy";
 import type { AiGatewayAttachment, AiProviderAdapter, ProviderExecutionInput, ProviderExecutionResult, ProviderInstructionInput, ProviderUsage } from "@/lib/ai/gateway-contracts";
 import type { AgentRoutingPolicy, ModelTier, RoutingDecision, TenantAiPolicy } from "@/lib/ai/routing-types";
 
@@ -46,6 +47,9 @@ export type RunAgentInput = {
   authoritativeDecision?: RoutingDecision;
   /** Internal Gateway marker for a compatibility decision selected by rollout mode. */
   executionPolicyOverride?: "legacy_fallback";
+  routeContext?: RouteRequestInput;
+  singleAttempt?: boolean;
+  beforeProviderAttempt?: (decision: RoutingDecision, input: ProviderExecutionInput) => void;
   onRoutingDecision?: (decision: RoutingDecision) => void | Promise<void>;
 };
 
@@ -54,8 +58,6 @@ export type RunAgentResult = ProviderExecutionResult & {
   fallbackUsed: boolean;
   executionPolicy: "adaptive" | "legacy_fallback" | "fixed_model";
 };
-
-type ConcreteRunInput = ProviderExecutionInput & Omit<RunAgentInput, "provider" | "model" | "systemInstructions" | "prompt" | "attachments" | "timeoutMs">;
 
 function timeout(ms = 45000) {
   return AbortSignal.timeout(Math.max(5000, Math.min(180000, ms)));
@@ -70,11 +72,7 @@ function canEscalateExecutionError(error: unknown) {
   return /empty Agent response|invalid structured|insufficient capability|context length|unsupported capability|tool complexity/i.test(message);
 }
 
-async function executeConcrete(input: ConcreteRunInput) {
-  return getAgentProviderAdapter(input.provider).execute(input);
-}
-
-export async function runAgentDetailed(input: RunAgentInput): Promise<RunAgentResult> {
+export async function runAgentDetailed(input: RunAgentInput, resolveAdapter = getAgentProviderAdapter): Promise<RunAgentResult> {
   let decision: RoutingDecision;
   let fallbackUsed = input.executionPolicyOverride === "legacy_fallback";
   let cumulativeProviderLatencyMs = 0;
@@ -88,6 +86,7 @@ export async function runAgentDetailed(input: RunAgentInput): Promise<RunAgentRe
       contextCharacterCount: input.conversation?.length ?? 0,
       agent: input.agentPolicy,
       tenant: input.tenantPolicy,
+      ...input.routeContext,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -157,44 +156,61 @@ export async function runAgentDetailed(input: RunAgentInput): Promise<RunAgentRe
   const prompt = `${modeInstruction}\n\n${transcript}`;
 
   let current = decision;
+  const attemptedModels = [...(input.routeContext?.excludedModels ?? [])];
   while (true) {
-    await input.onRoutingDecision?.(current);
     const system = `${input.systemInstructions.trim()}\n\n${SAFE_CONSOLE_OVERLAY}\n\nRYTHM RESPONSE POLICY\nRespond in language code: ${current.responseLanguage}. Preserve Unicode correctly. For Persian or Arabic content, produce natural RTL-compatible text.\nOperation class: ${current.operation}. Risk class: ${current.risk}. Never reinterpret a read/recommendation request as permission for an external action.`;
-    const concrete: ConcreteRunInput = {
-      ...input,
+    const concrete: ProviderExecutionInput = {
+      attachments: input.attachments,
+      attachmentFailurePolicy: input.attachmentFailurePolicy,
+      maxOutputTokens: input.maxOutputTokens,
+      timeoutMs: input.timeoutMs,
+      singleAttempt: input.singleAttempt,
       provider: current.selectedProvider,
       model: current.selectedModel,
       systemInstructions: system,
       prompt,
       reasoningLevel: current.reasoningLevel,
     };
+    input.beforeProviderAttempt?.(current, concrete);
+    await input.onRoutingDecision?.(current);
+    attemptedModels.push({ provider: current.selectedProvider, model: current.selectedModel });
     const providerAttemptStarted = performance.now();
     try {
-      const result = await executeConcrete(concrete);
+      const result = validateProviderResult(await resolveAdapter(concrete.provider).execute(concrete));
       cumulativeProviderLatencyMs += Math.max(0, Math.round(performance.now() - providerAttemptStarted));
       return {
         ...result,
         providerLatencyMs: cumulativeProviderLatencyMs,
         routingDecision: current,
         fallbackUsed,
-        executionPolicy: input.executionPolicyOverride ?? (fallbackUsed ? "legacy_fallback" : fixedModel ? "fixed_model" : "adaptive"),
+        executionPolicy: input.executionPolicyOverride ?? (decision.routingVersion === "adaptive-router-v2-legacy-fallback" ? "legacy_fallback" : fixedModel ? "fixed_model" : "adaptive"),
       };
     } catch (error) {
       cumulativeProviderLatencyMs += Math.max(0, Math.round(performance.now() - providerAttemptStarted));
-      if (!canEscalateExecutionError(error)) throw error;
+      if (input.singleAttempt || current.risk === "high" || current.risk === "restricted"
+        || current.humanReviewRequired || current.requiredTools.length || !canEscalateExecutionError(error)) throw error;
       const next = escalationDecision(current, input.agentPolicy);
       if (!next) throw error;
-      current = routeRequestV2({
-        prompt: input.prompt,
-        requestId: current.requestId,
-        conversationLanguage: input.conversationLanguage,
-        attachments: input.attachments?.map(({ mimeType }) => ({ mimeType })),
-        contextCharacterCount: input.conversation?.length ?? 0,
-        agent: input.agentPolicy,
-        tenant: input.tenantPolicy,
-        escalationIndex: current.escalationIndex + 1,
-        forcedTier: next as ModelTier,
-      });
+      try {
+        current = routeRequestV2({
+          prompt: input.prompt,
+          requestId: current.requestId,
+          conversationLanguage: input.conversationLanguage,
+          attachments: input.attachments?.map(({ mimeType }) => ({ mimeType })),
+          contextCharacterCount: input.conversation?.length ?? 0,
+          agent: input.agentPolicy,
+          tenant: input.tenantPolicy,
+          ...input.routeContext,
+          escalationIndex: current.escalationIndex + 1,
+          allowedProviders: [current.selectedProvider],
+          excludedModels: attemptedModels,
+          forcedTier: next as ModelTier,
+        });
+      } catch (routingError) {
+        if (routingError instanceof RoutingPolicyError) throw error;
+        throw routingError;
+      }
+      fallbackUsed = true;
       console.warn("[RYTHM AI Gateway] escalating request", { requestId: current.requestId, tier: current.selectedTier, model: current.selectedModel });
     }
   }
@@ -255,7 +271,7 @@ async function generateWithGemini(input: GenerateSystemInstructionInput) {
   return text;
 }
 
-function openAIUserContent(input: ConcreteRunInput, includeBinary: boolean) {
+function openAIUserContent(input: ProviderExecutionInput, includeBinary: boolean) {
   const userContent: any[] = [{ type: "input_text", text: input.prompt }];
   if (!includeBinary) return userContent;
   for (const file of input.attachments ?? []) {
@@ -265,10 +281,10 @@ function openAIUserContent(input: ConcreteRunInput, includeBinary: boolean) {
   return userContent;
 }
 
-async function runWithOpenAI(input: ConcreteRunInput) {
+async function runWithOpenAI(input: ProviderExecutionInput) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OpenAI is not configured.");
-  const client = new OpenAI({ apiKey });
+  const client = new OpenAI({ apiKey, ...(input.singleAttempt ? { maxRetries: 0 } : {}) });
   const request = async (includeBinary: boolean) => client.responses.create({
     model: input.model,
     // GPT-4 models do not accept reasoning-specific request parameters.
@@ -283,7 +299,7 @@ async function runWithOpenAI(input: ConcreteRunInput) {
   let response;
   try { response = await request(true); }
   catch (error) {
-    if (!(input.attachments?.length) || input.attachmentFailurePolicy === "fail") throw error;
+    if (input.singleAttempt || !(input.attachments?.length) || input.attachmentFailurePolicy === "fail") throw error;
     console.warn("[RYTHM Agent Runtime] Provider rejected binary context; retrying with live text knowledge only.", { model: input.model, attachmentCount: input.attachments.length, errorClass: error instanceof Error ? error.name : "unknown" });
     response = await request(false);
   }
@@ -315,7 +331,7 @@ function textualAttachmentContext(files: AgentAttachmentInput[] = []) {
   }).join("");
 }
 
-async function runWithAnthropic(input: ConcreteRunInput) {
+async function runWithAnthropic(input: ProviderExecutionInput) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("Anthropic is not configured.");
   const prompt = `${input.prompt}${textualAttachmentContext(input.attachments)}`;
@@ -337,7 +353,7 @@ async function runWithAnthropic(input: ConcreteRunInput) {
   } satisfies ProviderExecutionResult;
 }
 
-async function runWithGemini(input: ConcreteRunInput) {
+async function runWithGemini(input: ProviderExecutionInput) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Gemini is not configured.");
   const model = encodeURIComponent(input.model);
@@ -376,17 +392,17 @@ const AGENT_PROVIDER_ADAPTERS: Record<AgentProvider, AiProviderAdapter> = {
   openai: {
     id: "openai",
     generateSystemInstruction: (input: ProviderInstructionInput) => generateWithOpenAI(input),
-    execute: (input: ProviderExecutionInput) => runWithOpenAI(input as ConcreteRunInput),
+    execute: (input: ProviderExecutionInput) => runWithOpenAI(input),
   },
   anthropic: {
     id: "anthropic",
     generateSystemInstruction: (input: ProviderInstructionInput) => generateWithAnthropic(input),
-    execute: (input: ProviderExecutionInput) => runWithAnthropic(input as ConcreteRunInput),
+    execute: (input: ProviderExecutionInput) => runWithAnthropic(input),
   },
   google: {
     id: "google",
     generateSystemInstruction: (input: ProviderInstructionInput) => generateWithGemini(input),
-    execute: (input: ProviderExecutionInput) => runWithGemini(input as ConcreteRunInput),
+    execute: (input: ProviderExecutionInput) => runWithGemini(input),
   },
 };
 
