@@ -33,7 +33,7 @@ export function nextVoiceAgent(agents: VoiceAgent[], used: string[], target: str
       agent,
       score: [...new Set(words(agent.role_title + " " + (agent.purpose ?? "")))]
         .reduce((sum, word) => sum + (terms.has(word) ? 3 : agendaTerms.has(word) ? 1 : 0), 0)
-        + (agent.session_role === "synthesizer" && used.length === 0 ? 1 : 0),
+        + (["synthesizer", "facilitator"].includes(agent.session_role) && used.length === 0 ? 4 : 0),
     })).sort((a, b) => b.score - a.score)[0]?.agent;
 }
 

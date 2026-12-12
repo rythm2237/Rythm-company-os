@@ -160,6 +160,7 @@ export async function POST(request: Request) {
   const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: allowance + speechAllowance });
   if (claim.error) return fail(claim.error);
 
+  let phase = "evidence lookup";
   try {
     const query = evidenceQuery(chair.content, meeting.title + " " + agenda);
     const { data: docs, error: evidenceError } = await supabase.rpc("meeting_project_evidence", {
@@ -178,6 +179,7 @@ export async function POST(request: Request) {
       ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => [turn.ref, turn.ref] as const),
       ...evidence.map((doc) => [doc.ref, `${doc.title} · project chunk ${doc.id}`] as const),
     ]);
+    phase = "text inference";
     const result = await executeAiRequest({
       organizationId,
       actor: { type: "agent", userId: user.id, agentId: agent.id },
@@ -186,7 +188,8 @@ export async function POST(request: Request) {
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
         "Return only JSON with kind (response, clarify, or pass), speech (at most 550 characters), references (up to six input reference IDs), and evidence_claims.",
-        "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt (an exact quote from that input). Use an empty array for questions and proposals without factual claims.",
+        "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt. Copy a short exact, contiguous substring of the cited input text, preserving its words. Use an empty array for questions and proposals without factual claims.",
+        "If you are the facilitator, briefly address the first agenda question and leave specialist details for the relevant specialist. If an earlier agent covered the first agenda question, address any remaining part of the chair's request from your role.",
         "This is spoken discussion. State what is a fact, assumption, proposal, or unresolved disagreement in plain language. No approval or external action is authorized.",
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
         "Every response requires references to its supporting input. If wording is ambiguous, transcription confidence is low, or evidence is missing or contradictory, ask one focused clarifying question before making a definitive claim.",
@@ -197,6 +200,7 @@ export async function POST(request: Request) {
         role: agent.role_title, name: agent.display_name ?? agent.name, purpose: agent.purpose, workStyle: agent.work_style,
         meeting: meeting.title, agenda, language: session.language, question: session.decision_question,
         chairTurn: `T${chair.turn_index}`, directlyAddressed: state.addressed_agent === agent.id,
+        facilitationRole: ["synthesizer", "facilitator"].includes(agent.session_role), previousTurn: turns.at(-1)?.ref,
         turns, evidence,
       }),
       conversationLanguage: session.language,
@@ -206,13 +210,17 @@ export async function POST(request: Request) {
       legacyFallback: { provider: "openai", model: config.dryRunModel, reason: "compatibility" },
       telemetryPolicy: "required",
     });
+    phase = "response validation";
     const answer = parseVoiceReply(result.outputText, new Set(references.keys()));
     if (answer.kind === "response" && answer.claims.length) {
       const review = reviewMeetingEvidence({ evidence_claims: answer.claims }, [
         ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
         ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
       ]);
-      if (review.human_review_required) throw new Error("The agent could not verify the cited evidence.");
+      if (review.human_review_required) {
+        phase = "source validation";
+        throw new Error("The agent could not verify the cited evidence.");
+      }
     }
     if (chair.content.includes("[Transcription confidence is low. Ask the chair to confirm.]") && answer.kind !== "clarify") {
       throw new Error("Uncertain speech requires clarification.");
@@ -226,6 +234,7 @@ export async function POST(request: Request) {
     // Check the floor again after inference, before invoking the speech provider.
     const prepared = await step("prepare", { eventId: turnId, content, clarify: answer.kind === "clarify" });
     if (prepared.error) return fail(prepared.error);
+    phase = "speech synthesis";
     const audio = await synthesizeVoice(answer.speech, voiceNames[agents.indexOf(agent)], user.id);
     return json({
       turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content,
@@ -233,6 +242,6 @@ export async function POST(request: Request) {
   } catch {
     // Failed or unheard speech cannot become evidence. Reservations remain charged.
     await step("discard", { eventId: turnId });
-    return fail("Voice response failed. Try another question or return to text.", 502);
+    return fail(`Voice response stopped during ${phase}. Try another question or return to text.`, 502);
   }
 }

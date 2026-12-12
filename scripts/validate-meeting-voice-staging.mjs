@@ -226,6 +226,8 @@ try {
   const waitFor = async (predicate) => {
     for (let attempt = 0; attempt < 110; attempt++) {
       if (await predicate(await transcript())) return;
+      const voiceFailure = [...browserDiagnostics].reverse().find((entry) => entry.action === "next" && entry.status >= 500);
+      if (voiceFailure) throw new Error(voiceFailure.error ?? "The active voice response failed.");
       await delay(500);
     }
     throw new Error("Expected Staging transcript transition was not observed.");
@@ -235,12 +237,14 @@ try {
   await panel.getByText("Listening for the chair…").waitFor();
   phase = "live multi-agent response";
   await speak(page, "Please confirm the rollout date. Then tell me which delivery dependency comes first.");
-  await waitFor((rows) => new Set(rows.filter((row) => row.message_type === "voice_turn").map((row) => row.agent_id)).size >= 2);
+  await waitFor((rows) => rows.some((row) => row.message_type === "voice_turn"));
+  const metrics = await panel.getByText("End of speech to browser playback:", { exact: false }).innerText();
+  console.log(`PASS real Chromium WebRTC input and audio playback, ${metrics}`);
   assert.match((await transcript()).map((row) => row.content).join(" "), /March (18|eighteenth)/i);
   assert.match(readFileSync(evidenceFile, "utf8"), /permitted scoped source observed/);
   console.log("PASS actual OpenAI request contained permitted project evidence; observer rejects foreign fixture markers");
-  const metrics = await panel.getByText("End of speech to browser playback:", { exact: false }).innerText();
-  console.log(`PASS real Chromium WebRTC input and audible media playback events, two distinct roster agents, ${metrics}`);
+  await waitFor((rows) => new Set(rows.filter((row) => row.message_type === "voice_turn").map((row) => row.agent_id)).size >= 2);
+  console.log("PASS a second roster agent spoke without a new prompt from the chair");
 
   phase = "direct address and interruption";
   await panel.getByRole("combobox").selectOption({ label: "Mira" });
