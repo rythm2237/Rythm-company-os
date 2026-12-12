@@ -1,0 +1,31 @@
+name: W25 staging gateway smoke
+on:
+  pull_request:
+    branches: [feature/w25-ai-provider-routing]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/w25-staging-smoke'
+    environment: w02-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run test:w25
+      - name: Authenticate disposable tenants against staging and exercise W25 with a mock
+        env:
+          STAGING_URL: ${{ vars.W02_STAGING_SUPABASE_URL }}
+          STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
+          STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
+          OPENAI_API_KEY: synthetic-w25-no-network
+        run: node --import tsx scripts/w25-staging-smoke.ts

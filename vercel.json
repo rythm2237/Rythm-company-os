@@ -35,7 +35,8 @@
       "w19-progressive-business-discovery": false,
       "w20-navigation-accessibility": false,
       "w21-validate-tenant-fks": false,
-      "feature/w25-ai-provider-routing": false
+      "feature/w25-ai-provider-routing": false,
+      "qa/w25-staging-smoke": false
     }
   }
 }
