@@ -9,7 +9,7 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { connectVoiceTranscription, disconnectVoiceTranscription, synthesizeVoice } from "@/lib/meetings/voice-openai";
-import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, voiceReplySchema, voiceNames, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
+import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, requiresVoiceClarification, voiceReplySchema, voiceNames, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -159,7 +159,7 @@ export async function POST(request: Request) {
   const turnId = randomUUID();
   const allowance = Math.min(textAllowance, Number(entitlement?.max_ai_cost_per_request ?? Infinity) - speechAllowance);
   if (allowance <= 0) return fail("Voice response exceeds the request budget.");
-  const uncertain = chair.content.includes(uncertainSpeechMarker);
+  const uncertain = requiresVoiceClarification(chair.content);
   const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: (uncertain ? 0 : allowance) + speechAllowance });
   if (claim.error) return fail(claim.error);
 

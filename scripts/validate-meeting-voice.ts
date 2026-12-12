@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, type VoiceAgent } from "../lib/meetings/voice-turn";
+import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, requiresVoiceClarification, nextVoiceAgent, parseVoiceReply, type VoiceAgent } from "../lib/meetings/voice-turn";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [org, otherOrg, project, otherProject, foreignProject, meeting, session, chair, connection, speech, newSpeech, firstTurn, secondTurn, firstAgent, secondAgent, thirdAgent] =
@@ -21,6 +21,8 @@ test("turn selection respects the roster, direct address, relevance and prior sp
   assert.equal(nextVoiceAgent(roster, [], null, "Confirm schedule and capacity", "Rollout", "")?.id, secondAgent);
   assert.equal(nextVoiceAgent(roster, [secondAgent], secondAgent, "Follow up", "", ""), undefined);
   assert.equal(nextVoiceAgent(roster, [firstAgent], null, "Funding and cost", "", "Check the estimate")?.id, thirdAgent);
+  assert.equal(requiresVoiceClarification("What do you need to confirm an unspecified new rollout date?"), true);
+  assert.equal(requiresVoiceClarification("I confirm the rollout date of March 18."), false);
   assert.match(clarifyVoiceSpeech("English", "Was the rollout for another date?"), /Which date/);
   assert.match(evidenceQuery("Can you check the rollout date?", ""), /rollout OR date/);
   assert.throws(() => parseVoiceReply('{"kind":"response","speech":"It is approved.","references":["D52"]}', new Set(["D1"])), /evidence/);

@@ -324,7 +324,7 @@ try {
     const before = (await transcript()).at(-1)?.turn_index ?? 0;
     await speak(page, "What do you need to confirm an unspecified new rollout date?", true);
     await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
-    await speak(page, "I confirm I mean March eighteenth. The warehouse capacity check comes before that rollout.", true);
+    await speak(page, "I confirm the warehouse capacity check comes before the March eighteenth rollout.", true);
     await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
     const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
     assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
