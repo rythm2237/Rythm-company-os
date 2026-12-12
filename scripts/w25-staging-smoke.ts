@@ -48,14 +48,11 @@ async function provision() {
 try {
   const a = await provision();
   const b = await provision();
-  const membership = async (tenant: typeof a, organizationId: string) => check(
-    await tenant.actor.from("organization_members").select("organization_id")
-      .eq("user_id", tenant.userId).eq("membership_status", "active").eq("organization_id", organizationId),
-    "resolve authenticated membership",
-  );
   for (const [owner, foreign] of [[a, b], [b, a]]) {
-    assert.deepEqual(await membership(owner, owner.id), [{ organization_id: owner.id }]);
-    assert.deepEqual(await membership(owner, foreign.id), []);
+    const rows = check(await owner.actor.rpc("list_my_organizations"), "resolve authenticated organizations") as
+      Array<{ organization_id: string }>;
+    assert.ok(rows.some((row) => row.organization_id === owner.id), "Own fixture is visible through organization context");
+    assert.ok(!rows.some((row) => row.organization_id === foreign.id), "Foreign fixture is excluded");
   }
   console.log("PASS authenticated staging tenant memberships are isolated");
   let enter!: () => void;
