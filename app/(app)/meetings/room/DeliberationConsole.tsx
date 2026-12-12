@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useRouter } from "next/navigation";
 import { AgentPortrait } from "@/app/components/agent-portrait";
 import styles from "./boardroom-immersive.module.css";
+import type { MeetingFinding } from "@/lib/meetings/discovery";
 import VoiceMeeting from "./VoiceMeeting";
 import PresentationScreen from "./PresentationScreen";
 import { assignSeats, SEATS } from "./presentation-layout";
@@ -19,6 +20,8 @@ type LegalReview = { id?: string; status?: string; outcome?: string | null; exec
 type Props = {
   sessionId: string;
   voiceEnabled?: boolean;
+  discoveryEnabled?: boolean;
+  discovery?: MeetingFinding[] | null;
   initialVoiceSummary?: string;
   meetingStatus: string;
   initialStatus: string;
@@ -73,7 +76,7 @@ async function postMeetingTurn(sessionId: string) {
 
 export default function DeliberationConsole({
   sessionId, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
-  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, initialVoiceSummary,
+  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, initialVoiceSummary, discoveryEnabled, discovery,
 }: Props) {
   const router = useRouter();
   const pauseRef = useRef(false);
@@ -397,6 +400,15 @@ export default function DeliberationConsole({
             speakerCode: agent?.agentCode ?? "CEO", speakerName: agent?.name ?? managerDisplayName, speakerRole: agent?.roleTitle ?? "Meeting Chair",
           }].sort((a, b) => a.turnIndex - b.turnIndex));
         }} />
+      {discoveryEnabled ? <details>
+        <summary>Cross-department findings</summary>
+        {discovery?.length ? discovery.map((finding) => <article key={finding.id}>
+          <strong>{finding.title}</strong>
+          <p>{finding.finding}</p>
+          <p>{finding.reason}</p>
+          <small>{finding.source_department} · {finding.source_project} · {finding.source_status === "proposed" ? "Proposal in source project" : `${finding.source_status} in source project`} · {finding.recorded_on}</small>
+        </article>) : <p>{discovery === null ? "Shared findings are temporarily unavailable." : "No relevant shared records."}</p>}
+      </details> : null}
     </div> : null}
     {endConfirm ? <div className={styles.confirmBackdrop}><div role="alertdialog" aria-modal="true" aria-labelledby="end-meeting-title" className={styles.confirmDialog}><h2 id="end-meeting-title">End this meeting?</h2><p>The Agent synthesis is complete. Close the meeting to continue to the Human CEO decision gate.</p><Button autoFocus onClick={() => setEndConfirm(false)}>Keep meeting open</Button><Button className={styles.endAction} onClick={closeMeeting} disabled={chairClosing}>Confirm End Meeting</Button></div></div> : null}
     {navOpen ? <div className={styles.navDrawerBackdrop} onClick={() => setNavOpen(false)}><nav className={styles.navDrawer} onClick={(e) => e.stopPropagation()}><Button onClick={() => meetingState === "completed" ? router.push("/meetings") : document.querySelector<HTMLButtonElement>(".boardroom-leave-room")?.click()}>Leave room</Button><div><strong>RYTHM Workspace</strong><Button onClick={() => setNavOpen(false)}>×</Button></div><Button title="Meeting History" onClick={() => router.push("/meetings")}>Meetings</Button><Button title="Reports" onClick={() => router.push("/command-center")}>Command Center</Button><Button title="Files & Docs" onClick={() => router.push("/company-library")}>Company Library</Button><Button onClick={() => router.push("/studio/agents")}>Agent Studio</Button><Button onClick={() => router.push("/projects")}>Projects</Button><Button onClick={() => router.push("/settings")}>Settings</Button><Button onClick={() => { setRailMode("governance"); setRailOpen(true); setNavOpen(false); }}>Key Decisions</Button></nav></div> : null}

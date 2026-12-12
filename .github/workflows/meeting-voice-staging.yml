@@ -24,7 +24,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: node --import tsx --test scripts/validate-meeting-voice.ts
+      - run: node --import tsx --test scripts/validate-meeting-voice.ts scripts/validate-meeting-discovery.ts
       - run: npx playwright install --with-deps chromium && sudo apt-get install -y espeak-ng
       - name: Verify the authenticated Staging pilot in Chromium
         env:

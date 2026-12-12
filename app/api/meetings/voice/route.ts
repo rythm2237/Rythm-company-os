@@ -1,3 +1,4 @@
+import { readMeetingFindings } from "@/lib/meetings/discovery";
 import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -182,6 +183,15 @@ export async function POST(request: Request) {
     if (evidenceError) throw new Error("Project evidence lookup is unavailable.");
     const evidence = ((docs ?? []) as { id: string; title: string; content: string }[])
       .map((doc, index) => ({ ref: `D${index + 1}`, id: doc.id, title: doc.title, text: doc.content }));
+    const findings = (await readMeetingFindings(organizationId, user.id, session.project_id).catch(() => []))
+      // Source proposals are shown to the chair with their status. The model cannot quote them as decisions.
+      .filter((finding) => finding.source_status !== "proposed")
+      .map((finding, index) => ({
+        ref: `F${index + 1}`, id: finding.id, title: finding.title, text: finding.finding,
+        sourceProject: finding.source_project, sourceDepartment: finding.source_department,
+        sourceKind: finding.source_kind, sourceStatus: finding.source_status,
+        recordedOn: finding.recorded_on, reason: finding.reason,
+      }));
     const turns = rows.map((row) => ({
       ref: `T${row.turn_index}`,
       speaker: row.speaker_type === "human_ceo" ? "Chair" : agents.find((candidate) => candidate.id === row.agent_id)?.agent_code ?? "Agent",
@@ -191,6 +201,7 @@ export async function POST(request: Request) {
     const references = new Map([
       ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => [turn.ref, turn.ref] as const),
       ...evidence.map((doc) => [doc.ref, `${doc.title} · project chunk ${doc.id}`] as const),
+      ...findings.map((item) => [item.ref, `${item.sourceDepartment} / ${item.sourceProject} · ${item.sourceStatus} in source · ${item.recordedOn} · ${item.id}`] as const),
     ]);
     phase = "text inference";
     const result = await executeAiRequest({
@@ -205,6 +216,7 @@ export async function POST(request: Request) {
         "If you are the facilitator, briefly address the first agenda question and leave specialist details for the relevant specialist. If an earlier agent covered the first agenda question, address any remaining part of the chair's request from your role.",
         "This is spoken discussion. State what is a fact, assumption, proposal, or unresolved disagreement in plain language. No approval or external action is authorized.",
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
+        ...(findings.length ? ["Shared findings apply to their source project only. State the source department and its record status when citing one. Ask for clarification if a possible conflict or duplicate is uncertain. A shared finding never changes this project's decision status."] : []),
         "Every response requires references to its supporting input. If wording is ambiguous, transcription confidence is low, or evidence is missing or contradictory, ask one focused clarifying question before making a definitive claim.",
         "Answer the chairTurn as spoken. The agenda and decision question are context only. If the latest speech is garbled, changes a date without identifying it, or has an unclear reference, ask the chair which specific detail they mean. Do not substitute an answer to a previous question.",
         "Use the latest confirmed clarification to revise earlier analysis. Pass if the previous participant answered fully and you have no relevant addition, unless addressed directly.",
@@ -215,7 +227,7 @@ export async function POST(request: Request) {
         meeting: meeting.title, agenda, language: session.language, question: session.decision_question,
         chairTurn: `T${chair.turn_index}`, directlyAddressed: state.addressed_agent === agent.id,
         facilitationRole: ["synthesizer", "facilitator"].includes(agent.session_role), previousTurn: turns.at(-1)?.ref,
-        turns, evidence,
+        turns, evidence, ...(findings.length ? { authorizedSharedFindings: findings } : {}),
       }),
       conversationLanguage: session.language,
       responseSchema: voiceReplySchema([...references.keys()]),
@@ -231,6 +243,7 @@ export async function POST(request: Request) {
       const review = reviewMeetingEvidence({ evidence_claims: answer.claims }, [
         ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
         ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
+        ...findings.map((item) => ({ id: item.ref, summary: item.text })),
       ]);
       if (review.human_review_required) {
         phase = "source validation";

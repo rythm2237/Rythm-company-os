@@ -89,6 +89,32 @@ async function createMeeting(owner, projectId) {
   return { meeting, session };
 }
 
+async function seedDiscovery(owner, current, source) {
+  const currentDepartment = randomUUID();
+  const sourceDepartment = randomUUID();
+  check(await admin.from("departments").insert([
+    { id: currentDepartment, organization_id: owner.org, name: "Synthetic Delivery" },
+    { id: sourceDepartment, organization_id: owner.org, name: "Synthetic Supply" },
+  ]), "create synthetic departments");
+  const base = { organization_id: owner.org, recorded_on: "2026-12-12", system_key: "warehouse", work_key: "capacity",
+    starts_on: "2027-03-15", ends_on: "2027-03-20", title: "Rollout readiness", record_status: "active" };
+  const shared = { ...base, project_id: source.id, department_id: sourceDepartment, shared_with_project_id: current.id };
+  const local = { ...base, project_id: current.id, department_id: currentDepartment };
+  const dependency = randomUUID();
+  check(await admin.from("meeting_discovery_records").insert([
+    { ...local, kind: "work_in_progress", finding: "Verify rollout readiness for the warehouse capacity check." },
+    { ...local, kind: "decision", work_key: "rollout-date", record_status: "approved", finding: "Current rollout date locked." },
+    { ...shared, id: dependency, kind: "dependency", record_status: "approved", title: "Scanner calibration sign-off",
+      finding: "Synthetic Supply must deliver scanner calibration sign-off before the warehouse capacity check. DISCOVERY_DEPENDENCY_CANARY" },
+    { ...shared, kind: "work_in_progress", title: "Concurrent readiness check", finding: "Supply is already evaluating the same warehouse capacity work." },
+    { ...shared, kind: "decision", work_key: "rollout-date", starts_on: "2027-03-19", record_status: "proposed", title: "Alternative source rollout",
+      finding: "Supply has proposed March 19 for its own rollout. DISCOVERY_PROPOSAL_CANARY" },
+    { ...shared, kind: "dependency", system_key: "billing", finding: "Same title for an unrelated billing system. DISCOVERY_MISLEADING_CANARY" },
+    { ...shared, kind: "dependency", shared_with_project_id: null, finding: "Private source note. DISCOVERY_PRIVATE_CANARY" },
+  ]), "seed explicitly shared and private synthetic project records");
+  return dependency;
+}
+
 async function authCookies(context, owner) {
   const value = "base64-" + Buffer.from(JSON.stringify(owner.session)).toString("base64url");
   const name = "sb-viqjdgohtxqkrdgwtull-auth-token";
@@ -102,6 +128,7 @@ async function launch(owner, key) {
     env: {
       ...process.env, NEXT_PUBLIC_SUPABASE_URL: staging, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.STAGING_PUBLIC_KEY,
       SUPABASE_SERVICE_ROLE_KEY: process.env.STAGING_ADMIN_KEY, RYTHM_MEETING_VOICE_PILOT: "true",
+      RYTHM_MEETING_DISCOVERY_PILOT: "true",
       RYTHM_MEETING_VOICE_ORG_ID: owner.org, RYTHM_MEETING_VOICE_CHAIR_ID: owner.userId,
       RYTHM_AGENT_EXECUTION_ENABLED: "true", RYTHM_EXTERNAL_ACTIONS_ENABLED: "false",
       RYTHM_MONTHLY_AI_BUDGET_USD: "2", RYTHM_DRY_RUN_MODEL: "gpt-4.1-mini", RYTHM_MODEL_LUNA: "gpt-4.1-mini",
@@ -299,11 +326,38 @@ try {
   assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
   assert.match(followup.at(-1).content, /March|capacity/i);
   assert.ok(!(await transcript()).some((row) => /SIBLING_ROLLOUT_CANARY|FOREIGN_ROLLOUT_CANARY|November 29|January 27/i.test(row.content)));
+  console.log("PASS reconnect, named agent only, clarification and revised answer, and scoped transcript");
+
+  phase = "cross-department discovery";
+  const dependency = await seedDiscovery(owner, current, sibling);
+  const discovered = check(await admin.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id }), "read synthetic shared findings");
+  assert.equal(discovered.length, 3);
+  assert.ok(discovered.some((row) => row.id === dependency && row.source_department === "Synthetic Supply" && row.source_project === "RETRO-B"
+    && row.recorded_on === "2026-12-12" && row.reason.includes("Shared warehouse dependency")));
+  assert.ok(discovered.some((row) => row.reason.includes("Possible duplicate work")));
+  assert.ok(discovered.some((row) => row.source_status === "proposed" && row.reason.includes("Potential date conflict")));
+  assert.ok(!JSON.stringify(discovered).match(/DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/));
+  const forbidden = await foreign.client.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id });
+  assert.equal(forbidden.error?.code, "42501");
+  const last = (await transcript()).at(-1)?.turn_index ?? 0;
+  await speak(page, "What shared dependency has the Supply department confirmed for our warehouse capacity check? Please identify the source department and its status.", true);
+  await waitFor((rows) => rows.some((row) => row.turn_index > last && row.message_type === "voice_turn"));
+  const sharedReply = (await transcript()).find((row) => row.turn_index > last && row.message_type === "voice_turn");
+  assert.match(sharedReply.content, /scanner calibration sign-off/i);
+  assert.match(sharedReply.content, /Synthetic Supply.*RETRO-B/);
+  assert.match(readFileSync(evidenceFile, "utf8"), /permitted cross-department finding observed/);
+  assert.ok(!(await transcript()).some((row) => /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY|DISCOVERY_PROPOSAL_CANARY/.test(row.content)));
   await panel.getByRole("button", { name: "Stop voice" }).click();
   await panel.getByRole("button", { name: "Start voice" }).waitFor();
+  await page.reload();
+  await page.getByText("Cross-department findings", { exact: true }).click();
+  const proposed = page.locator("article").filter({ hasText: "Alternative source rollout" });
+  await proposed.getByText(/Proposal in source project/).waitFor();
+  assert.match(await proposed.innerText(), /Synthetic Supply.*RETRO-B/);
+  const discoveryPanel = page.locator("details").filter({ hasText: "Cross-department findings" });
+  assert.doesNotMatch(await discoveryPanel.innerText(), /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/);
   await context.close();
-  assert.ok(sibling.document);
-  console.log("PASS reconnect, named agent only, clarification and revised answer, and scoped transcript");
+  console.log("PASS cross-department dependency with authorized source reached a real model and meeting output; duplicate and possible date conflict surfaced; private and misleading records excluded; source proposal retained its advisory status");
 } catch (error) {
   console.error(`${phase}: ${error instanceof Error ? error.message : "check failed"}`);
   console.error("Voice API status:", JSON.stringify(browserDiagnostics));
