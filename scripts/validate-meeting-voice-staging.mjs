@@ -138,8 +138,13 @@ async function browserPage(owner) {
     const destination = audio.createMediaStreamDestination();
     window.voiceMicrophones = [];
     window.voiceTimes = {};
-    document.addEventListener("playing", () => { window.voiceTimes.playingAt = performance.now(); }, true);
-    document.addEventListener("pause", () => { window.voiceTimes.pausedAt = performance.now(); }, true);
+    const pauseAudio = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function (...args) {
+      const wasPlaying = !this.paused;
+      const result = pauseAudio.apply(this, args);
+      if (wasPlaying && this.paused) window.voiceTimes.pausedAt = performance.now();
+      return result;
+    };
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.denyVoiceMic) throw new DOMException("Test permission denial", "NotAllowedError");
       await audio.resume();
@@ -154,7 +159,6 @@ async function browserPage(owner) {
       input.connect(destination);
       const startAt = performance.now();
       window.voiceTimes.inputStart = startAt;
-      window.voiceTimes.inputEnd = startAt + buffer.duration * 1000;
       input.start();
     };
   });
@@ -250,10 +254,11 @@ try {
   await panel.getByRole("combobox").selectOption({ label: "Mira" });
   await speak(page, "Mira, explain the rollout schedule and warehouse capacity dependency in detail.");
   await panel.getByText("Mira is speaking").waitFor({ timeout: 55000 });
-  await speak(page, "Stop. I need to correct something.");
+  await speak(page, "Stop. Please wait.");
   await page.waitForFunction(() => window.voiceTimes.pausedAt >= window.voiceTimes.inputStart, undefined, { timeout: 5000 });
   const onsetToPause = await page.evaluate(() => Math.round(window.voiceTimes.pausedAt - window.voiceTimes.inputStart));
   assert.ok(onsetToPause < 1500, `Browser interruption took ${onsetToPause} ms`);
+  assert.ok(await panel.locator("audio").evaluate((element) => element.paused && !element.hasAttribute("src")));
   console.log(`Actual synthetic microphone onset to browser pause: ${onsetToPause} ms`);
   await waitFor((rows) => rows.some((row) => row.message_type === "voice_interrupted"));
   console.log(await panel.getByText("Speech detection event to playback stop:", { exact: false }).innerText());
@@ -275,7 +280,7 @@ try {
   const before = (await transcript()).at(-1)?.turn_index ?? 0;
   await speak(page, "Mira, is the corrected rollout for that other date?");
   await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
-  await speak(page, "I confirm I meant the warehouse capacity check one day before the approved March eighteenth rollout.");
+  await speak(page, "I confirm I meant the warehouse capacity check before the approved March eighteenth rollout. Please state that dependency.");
   await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
   const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
   assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
