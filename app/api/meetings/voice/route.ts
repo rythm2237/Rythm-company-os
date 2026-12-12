@@ -204,7 +204,7 @@ export async function POST(request: Request) {
       ...findings.map((item) => [item.ref, `${item.sourceDepartment} / ${item.sourceProject} · ${item.sourceStatus} in source · ${item.recordedOn} · ${item.id}`] as const),
     ]);
     phase = "text inference";
-    const result = await executeAiRequest({
+    const getReply = (correction?: string) => executeAiRequest({
       organizationId,
       actor: { type: "agent", userId: user.id, agentId: agent.id },
       context: { meetingId: meeting.id, meetingSessionId: sessionId, projectId: session.project_id },
@@ -228,26 +228,42 @@ export async function POST(request: Request) {
         chairTurn: `T${chair.turn_index}`, directlyAddressed: state.addressed_agent === agent.id,
         facilitationRole: ["synthesizer", "facilitator"].includes(agent.session_role), previousTurn: turns.at(-1)?.ref,
         turns, evidence, ...(findings.length ? { authorizedSharedFindings: findings } : {}),
+        ...(correction ? { evidenceValidationFeedback: correction } : {}),
       }),
       conversationLanguage: session.language,
       responseSchema: voiceReplySchema([...references.keys()]),
-      mode: "task", maxOutputTokens: 850, timeoutMs: Math.min(config.agentTimeoutMs, 22_000),
-      agentPolicy: buildProductionAgentPolicy({ agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance, maxOutputTokens: 850 }),
+      mode: "task", maxOutputTokens: 850, timeoutMs: Math.min(config.agentTimeoutMs, 18_000),
+      agentPolicy: buildProductionAgentPolicy({ agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance / 2, maxOutputTokens: 850 }),
       tenantPolicy,
       legacyFallback: { provider: "openai", model: config.dryRunModel, reason: "compatibility" },
       telemetryPolicy: "required",
     });
+    const documents = [
+      ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
+      ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
+      ...findings.map((item) => ({ id: item.ref, summary: item.text })),
+    ];
+    const validate = (answer: ReturnType<typeof parseVoiceReply>) => answer.kind === "response" && answer.claims.length
+      ? reviewMeetingEvidence({ evidence_claims: answer.claims }, documents)
+      : null;
+    const allowed = new Set(references.keys());
+    const initial = await getReply();
     phase = "response validation";
-    const answer = parseVoiceReply(result.outputText, new Set(references.keys()));
-    if (answer.kind === "response" && answer.claims.length) {
-      const review = reviewMeetingEvidence({ evidence_claims: answer.claims }, [
-        ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
-        ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
-        ...findings.map((item) => ({ id: item.ref, summary: item.text })),
-      ]);
-      if (review.human_review_required) {
-        phase = "source validation";
-        throw new Error("The agent could not verify the cited evidence.");
+    let answer = parseVoiceReply(initial.outputText, allowed);
+    const review = validate(answer);
+    if (review?.human_review_required) {
+      phase = "source validation";
+      const problems = review.claims.filter((claim) => !claim.supported_by_source_excerpt)
+        .map((claim) => `${claim.source_document_id}: ${claim.reason}`).join(", ");
+      const { data: currentTurn } = await admin.from("meeting_voice_runs").select("session_id")
+        .eq("session_id", sessionId).eq("organization_id", organizationId).eq("chair_id", user.id)
+        .eq("connection_id", connectionId).eq("turn_id", turnId).gt("expires_at", new Date().toISOString()).maybeSingle();
+      if (!currentTurn) return fail("Voice turn expired or changed.");
+      const repaired = await getReply(`Use exact supporting excerpts for every fact. Previous checks failed (${problems}). Rewrite the reply using verified facts only, or ask a focused question.`);
+      answer = parseVoiceReply(repaired.outputText, allowed);
+      if (validate(answer)?.human_review_required) {
+        const question = clarifyVoiceSpeech(session.language, chair.content);
+        return await sendSpeech(question, question, true);
       }
     }
     if (answer.kind === "pass") {
