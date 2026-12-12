@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
@@ -15,6 +18,8 @@ const cleanup = [];
 let server;
 let browser;
 let phase = "fixture setup";
+const evidenceDir = mkdtempSync(join(tmpdir(), "rythm-voice-"));
+const evidenceFile = join(evidenceDir, "source-observation");
 
 function check(result, label) {
   if (result.error) throw new Error(`${label}: ${result.error.code ?? "request failed"}`);
@@ -31,7 +36,7 @@ async function tenant() {
   check(await admin.from("organizations").insert({ id: org, name: slug, slug, owner_user_id: user.id, status: "draft" }), "create synthetic organization");
   check(await admin.from("organization_members").upsert({ organization_id: org, user_id: user.id, role: "owner", membership_status: "active" }), "create synthetic membership");
   check(await admin.from("organization_entitlements").insert({
-    organization_id: org, status: "active", plan_code: "voice_synthetic", base_price: 0,
+    organization_id: org, product_code: "ready_company", status: "active", plan_code: "voice_synthetic", base_price: 0,
     ai_budget_limit: 2, max_ai_cost_per_request: 0.5,
   }), "create synthetic entitlement");
   const client = createClient(staging, process.env.STAGING_PUBLIC_KEY, options);
@@ -102,6 +107,7 @@ async function launch(owner, key) {
       RYTHM_AGENT_EXECUTION_ENABLED: "true", RYTHM_EXTERNAL_ACTIONS_ENABLED: "false",
       RYTHM_MONTHLY_AI_BUDGET_USD: "2", RYTHM_DRY_RUN_MODEL: "gpt-4.1-mini", RYTHM_MODEL_LUNA: "gpt-4.1-mini",
       OPENAI_API_KEY: key, ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", NEXT_TELEMETRY_DISABLED: "1",
+      VOICE_STAGING_EVIDENCE_FILE: evidenceFile,
       NODE_OPTIONS: "--import ./scripts/fixtures/meeting-voice-egress.mjs",
     },
   });
@@ -204,6 +210,8 @@ try {
   await speak(page, "Please confirm the rollout date. Then tell me which delivery dependency comes first.");
   await waitFor((rows) => new Set(rows.filter((row) => row.message_type === "voice_turn").map((row) => row.agent_id)).size >= 2);
   assert.match((await transcript()).map((row) => row.content).join(" "), /March (18|eighteenth)/i);
+  assert.match(readFileSync(evidenceFile, "utf8"), /permitted scoped source observed/);
+  console.log("PASS actual OpenAI request contained permitted project evidence; observer rejects foreign fixture markers");
   const metrics = await panel.getByText("End of speech to browser playback:", { exact: false }).innerText();
   console.log(`PASS real Chromium WebRTC input and audible media playback events, two distinct roster agents, ${metrics}`);
 
@@ -245,12 +253,13 @@ try {
 } finally {
   await browser?.close();
   server?.kill();
+  rmSync(evidenceDir, { recursive: true, force: true });
   for (const { org, slug, userId } of cleanup.reverse()) {
     const gone = await admin.from("organizations").delete().eq("id", org).eq("slug", slug);
     const removed = await admin.auth.admin.deleteUser(userId);
     if (removed.error) await admin.auth.admin.updateUserById(userId, { ban_duration: "876000h" });
     if (gone.error || removed.error) {
-      console.error("Synthetic fixture cleanup requires follow-up.");
+      console.error(`Synthetic fixture cleanup requires follow-up (organization: ${gone.error?.code ?? "removed"}, identity: ${removed.error?.code ?? "removed"}).`);
       process.exitCode = 1;
     }
   }

@@ -1,3 +1,4 @@
+import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { executeAiRequest } from "@/lib/ai/request-gateway";
@@ -31,6 +32,8 @@ type TranscriptRow = {
 };
 
 export async function POST(request: Request) {
+  if (request.headers.get("sec-fetch-site") === "cross-site"
+    || !request.headers.get("content-type")?.startsWith("application/json")) return fail("Invalid voice request.", 400);
   const auth = await resolveOwnerApiOrganizationContext();
   if (!auth.ok) return fail(auth.error, auth.status);
   const { supabase, organizationId, user, entitlement } = auth;
@@ -182,7 +185,8 @@ export async function POST(request: Request) {
       feature: "boardroom.deliberation",
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
-        "Return only JSON with kind (response, clarify, or pass), speech (at most 550 characters), and references (up to six input reference IDs).",
+        "Return only JSON with kind (response, clarify, or pass), speech (at most 550 characters), references (up to six input reference IDs), and evidence_claims.",
+        "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt (an exact quote from that input). Use an empty array for questions and proposals without factual claims.",
         "This is spoken discussion. State what is a fact, assumption, proposal, or unresolved disagreement in plain language. No approval or external action is authorized.",
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
         "Every response requires references to its supporting input. If wording is ambiguous, transcription confidence is low, or evidence is missing or contradictory, ask one focused clarifying question before making a definitive claim.",
@@ -203,6 +207,13 @@ export async function POST(request: Request) {
       telemetryPolicy: "required",
     });
     const answer = parseVoiceReply(result.outputText, new Set(references.keys()));
+    if (answer.kind === "response" && answer.claims.length) {
+      const review = reviewMeetingEvidence({ evidence_claims: answer.claims }, [
+        ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
+        ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
+      ]);
+      if (review.human_review_required) throw new Error("The agent could not verify the cited evidence.");
+    }
     if (chair.content.includes("[Transcription confidence is low. Ask the chair to confirm.]") && answer.kind !== "clarify") {
       throw new Error("Uncertain speech requires clarification.");
     }

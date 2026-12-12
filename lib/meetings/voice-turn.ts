@@ -37,16 +37,22 @@ export function nextVoiceAgent(agents: VoiceAgent[], used: string[], target: str
     })).sort((a, b) => b.score - a.score)[0]?.agent;
 }
 
-type VoiceReply = { kind: "pass" | "clarify" | "response"; speech: string; references: string[] };
+type EvidenceClaim = { claim: string; source_document_id: string; source_excerpt: string };
+type VoiceReply = { kind: "pass" | "clarify" | "response"; speech: string; references: string[]; claims: EvidenceClaim[] };
 
 export function parseVoiceReply(value: string, allowed: Set<string>): VoiceReply {
   const parsed = JSON.parse(value.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-  if (parsed.kind === "pass") return { kind: "pass", speech: "", references: [] };
+  if (parsed.kind === "pass") return { kind: "pass", speech: "", references: [], claims: [] };
   if (!["response", "clarify"].includes(parsed.kind) || typeof parsed.speech !== "string"
     || !parsed.speech.trim() || parsed.speech.length > 700 || !Array.isArray(parsed.references)
     || parsed.references.length > 6 || parsed.references.some((id: unknown) => typeof id !== "string" || !allowed.has(id))
     || (parsed.kind === "response" && !parsed.references.length)) {
     throw new Error("Invalid voice response or evidence references.");
   }
-  return { kind: parsed.kind, speech: parsed.speech.trim(), references: [...new Set<string>(parsed.references)] };
+  const claims: EvidenceClaim[] = parsed.evidence_claims ?? [];
+  if (!Array.isArray(claims) || claims.length > 6 || claims.some((claim) => !claim || typeof claim.claim !== "string"
+    || typeof claim.source_excerpt !== "string" || !parsed.references.includes(claim.source_document_id))) {
+    throw new Error("Invalid voice evidence claim.");
+  }
+  return { kind: parsed.kind, speech: parsed.speech.trim(), references: [...new Set<string>(parsed.references)], claims };
 }

@@ -66,6 +66,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
   const recipientRef = useRef("");
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState("");
+  const [caption, setCaption] = useState("");
   const [liveText, setLiveText] = useState("");
   const [metrics, setMetrics] = useState<{ response?: number; interrupt?: number }>({});
 
@@ -74,7 +75,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
     if (!run) return;
     runRef.current = null;
     disposeRun(run);
-    setLiveText(""); setStatus(message); onSpeaker("");
+    setCaption(""); setLiveText(""); setStatus(message); onSpeaker("");
     try {
       const result = await postVoice(sessionId, run, "stop", {}, true);
       if (result.message) onMessage(result.message);
@@ -114,6 +115,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
         onSpeaker(result.speakerCode ?? "");
         setStatus(`${result.speaker} is speaking`);
         setLiveText("");
+        setCaption(result.content?.split("\n[Sources:")[0] ?? "");
       };
       audio.src = url;
       void audio.play().catch((error: unknown) => { if (run.playback?.url === url) { clear(); reject(error); } });
@@ -197,7 +199,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
             void ready.then((result) => {
               if (result.message && runRef.current === run) onMessage(result.message);
             }).catch(() => { if (runRef.current === run && run.floor?.eventId === eventId) void stop("Voice state changed. Start voice to reconnect."); });
-            setLiveText(""); setStatus("Chair speaking…"); onSpeaker("CEO");
+            setCaption(""); setLiveText(""); setStatus("Chair speaking…"); onSpeaker("CEO");
             return;
           }
           if (event.type === "error") { void stop("OpenAI Realtime disconnected. Start voice to reconnect."); return; }
@@ -251,7 +253,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
       <small>Agent voices are AI-generated.</small>
     </div>
     <p role="status">{status}</p>
-    {liveText ? <p>{liveText}</p> : null}
+    {liveText || caption ? <p>{liveText || caption}</p> : null}
     {metrics.response != null || metrics.interrupt != null ? <small>
       {metrics.response != null ? `End of speech to browser playback: ${metrics.response} ms. ` : ""}
       {metrics.interrupt != null ? `Speech detection event to playback stop: ${metrics.interrupt} ms.` : ""}
