@@ -1,0 +1,35 @@
+name: Meeting voice Staging pilot
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: meeting-voice-staging-pilot
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'pilot/live-voice-retro'
+    environment: w02-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node --import tsx --test scripts/validate-meeting-voice.ts
+      - run: npx playwright install --with-deps chromium && sudo apt-get install -y espeak-ng
+      - name: Verify the authenticated Staging pilot in Chromium
+        env:
+          STAGING_URL: ${{ vars.W02_STAGING_SUPABASE_URL }}
+          STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
+          STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
+          STAGING_OPENAI_KEY: ${{ secrets.W02_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
+        run: node scripts/validate-meeting-voice-staging.mjs
