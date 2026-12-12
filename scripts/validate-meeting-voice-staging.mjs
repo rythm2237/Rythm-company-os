@@ -173,9 +173,22 @@ async function browserPage(owner) {
   return { page, context };
 }
 
-async function speak(page, text) {
-  const sample = execFileSync("espeak-ng", ["-v", "en-us", "-s", "150", "--stdout", text]).toString("base64");
-  await page.evaluate((audio) => window.speakVoiceFixture(audio), sample);
+async function speak(page, text, highFidelity = false) {
+  let wav;
+  if (highFidelity) {
+    // Generate a clear synthetic speaker for the ambiguity test. The browser still sends
+    // real WebRTC media to the app's independently configured transcription connection.
+    const response = await fetch("https://api.openai.com/v1/audio/speech", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${process.env.STAGING_OPENAI_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4o-mini-tts", input: text, voice: "cedar", response_format: "wav" }),
+    });
+    assert.ok(response.ok, `Synthetic microphone audio could not be generated: HTTP ${response.status}`);
+    wav = Buffer.from(await response.arrayBuffer());
+  } else {
+    wav = execFileSync("espeak-ng", ["-v", "en-us", "-s", "150", "--stdout", text]);
+  }
+  await page.evaluate((audio) => window.speakVoiceFixture(audio), wav.toString("base64"));
 }
 
 try {
@@ -278,9 +291,9 @@ try {
   await panel.getByText("Listening for the chair…").waitFor();
   await panel.getByRole("combobox").selectOption({ label: "Mira" });
   const before = (await transcript()).at(-1)?.turn_index ?? 0;
-  await speak(page, "Is the rollout for the other date?");
+  await speak(page, "I'm asking about a different rollout date, but I have not given you the new date yet. What information do you need from me?", true);
   await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
-  await speak(page, "The warehouse capacity check comes before the March eighteenth rollout.");
+  await speak(page, "I confirm I mean March eighteenth. The warehouse capacity check comes before that rollout.", true);
   await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
   const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
   assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
