@@ -8,7 +8,7 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { connectVoiceTranscription, disconnectVoiceTranscription, synthesizeVoice } from "@/lib/meetings/voice-openai";
-import { addressedAgent, evidenceQuery, nextVoiceAgent, parseVoiceReply, voiceNames, type VoiceAgent } from "@/lib/meetings/voice-turn";
+import { addressedAgent, evidenceQuery, nextVoiceAgent, parseVoiceReply, voiceReplySchema, voiceNames, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -204,8 +204,9 @@ export async function POST(request: Request) {
         turns, evidence,
       }),
       conversationLanguage: session.language,
-      mode: "task", maxOutputTokens: 550, timeoutMs: Math.min(config.agentTimeoutMs, 22_000),
-      agentPolicy: buildProductionAgentPolicy({ agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance, maxOutputTokens: 550 }),
+      responseSchema: voiceReplySchema([...references.keys()]),
+      mode: "task", maxOutputTokens: 850, timeoutMs: Math.min(config.agentTimeoutMs, 22_000),
+      agentPolicy: buildProductionAgentPolicy({ agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance, maxOutputTokens: 850 }),
       tenantPolicy,
       legacyFallback: { provider: "openai", model: config.dryRunModel, reason: "compatibility" },
       telemetryPolicy: "required",
