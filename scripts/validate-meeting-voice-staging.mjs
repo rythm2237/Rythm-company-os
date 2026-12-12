@@ -112,7 +112,7 @@ async function seedDiscovery(owner, current, source) {
       finding: "Supply has proposed March 19 for its own rollout. DISCOVERY_PROPOSAL_CANARY" },
     { ...shared, kind: "dependency", system_key: "billing", finding: "Same title for an unrelated billing system. DISCOVERY_MISLEADING_CANARY" },
     { ...shared, kind: "dependency", shared_with_project_id: null, finding: "Private source note. DISCOVERY_PRIVATE_CANARY" },
-  ]), "seed explicitly shared and private synthetic project records");
+  ], { defaultToNull: false }), "seed explicitly shared and private synthetic project records");
   return dependency;
 }
 
