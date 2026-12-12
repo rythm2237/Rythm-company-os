@@ -1,0 +1,94 @@
+export const uncertainSpeechMarker = "[Transcription confidence is low. Ask the chair to confirm.]";
+
+export function clarifyVoiceSpeech(language: string, transcript: string) {
+  const lower = language.toLowerCase();
+  if (/persian|farsi|فارسی/.test(lower)) return "بخشی از جمله واضح نبود. می‌توانید جزئیاتی را که باید بررسی کنم دوباره بگویید؟";
+  if (/german|deutsch/.test(lower)) return "Ein Teil war akustisch nicht klar. Können Sie bitte das Detail wiederholen, das ich prüfen soll?";
+  if (/hungarian|magyar/.test(lower)) return "A mondat egy része nem volt érthető. Megismételné, melyik részletet ellenőrizzem?";
+  if (/\b(date|rollout|schedule)\b/i.test(transcript)) return "I couldn't make out which date you meant. Which date or rollout detail should I confirm?";
+  return "Part of that was unclear. Could you repeat the specific detail you want me to check?";
+}
+
+export type VoiceAgent = {
+  id: string;
+  agent_code: string;
+  name: string;
+  display_name: string | null;
+  role_title: string;
+  purpose: string | null;
+  work_style: string | null;
+  session_role: string;
+};
+
+export const voiceNames = ["alloy", "nova", "onyx"] as const;
+
+export function addressedAgent(text: string, agents: VoiceAgent[]) {
+  const opening = text.trim().slice(0, 100);
+  return agents.find((agent) => [agent.agent_code, agent.display_name, agent.name].some((name) =>
+    name && new RegExp(`^(?:(?:hey|hi|hello|question for)\\s+)?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[\\s,:?!،]|$)`, "iu").test(opening),
+  ));
+}
+
+const words = (value: string) => value.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+const ignoredWords = new Set(["the", "and", "for", "that", "this", "with", "what", "about", "can", "could", "would", "from", "our", "how", "was", "are", "does", "who", "when", "est", "der", "die", "das"]);
+
+export function evidenceQuery(chair: string, agenda: string) {
+  return [...new Set(words(chair + " " + agenda).filter((word) => !ignoredWords.has(word)))].slice(0, 14).join(" OR ");
+}
+
+export function nextVoiceAgent(agents: VoiceAgent[], used: string[], target: string | null, chair: string, agenda: string, prior: string) {
+  const terms = new Set(words(chair + " " + prior).filter((word) => !ignoredWords.has(word)));
+  const agendaTerms = new Set(words(agenda));
+  return agents.filter((agent) => !used.includes(agent.id) && (!target || target === agent.id))
+    .map((agent) => ({
+      agent,
+      score: [...new Set(words(agent.role_title + " " + (agent.purpose ?? "")))]
+        .reduce((sum, word) => sum + (terms.has(word) ? 3 : agendaTerms.has(word) ? 1 : 0), 0)
+        + (["synthesizer", "facilitator"].includes(agent.session_role) && used.length === 0 ? 4 : 0),
+    })).sort((a, b) => b.score - a.score)[0]?.agent;
+}
+
+type EvidenceClaim = { claim: string; source_document_id: string; source_excerpt: string };
+type VoiceReply = { kind: "pass" | "clarify" | "response"; speech: string; references: string[]; claims: EvidenceClaim[] };
+
+export function voiceReplySchema(allowed: string[]) {
+  const reference = { type: "string", enum: allowed };
+  return {
+    name: "boardroom_voice_turn",
+    schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        kind: { type: "string", enum: ["response", "clarify", "pass"] },
+        speech: { type: "string" },
+        references: { type: "array", items: reference },
+        evidence_claims: {
+          type: "array",
+          items: {
+            type: "object", additionalProperties: false,
+            properties: { claim: { type: "string" }, source_document_id: reference, source_excerpt: { type: "string" } },
+            required: ["claim", "source_document_id", "source_excerpt"],
+          },
+        },
+      },
+      required: ["kind", "speech", "references", "evidence_claims"],
+    },
+  };
+}
+
+export function parseVoiceReply(value: string, allowed: Set<string>): VoiceReply {
+  const parsed = JSON.parse(value.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  if (parsed.kind === "pass") return { kind: "pass", speech: "", references: [], claims: [] };
+  if (!["response", "clarify"].includes(parsed.kind) || typeof parsed.speech !== "string"
+    || !parsed.speech.trim() || parsed.speech.length > 700 || !Array.isArray(parsed.references)
+    || parsed.references.length > 6 || parsed.references.some((id: unknown) => typeof id !== "string" || !allowed.has(id))) {
+    throw new Error("Invalid voice response or evidence references.");
+  }
+  const claims: EvidenceClaim[] = parsed.evidence_claims ?? [];
+  if (!Array.isArray(claims) || claims.length > 6 || claims.some((claim) => !claim || typeof claim.claim !== "string"
+    || typeof claim.source_excerpt !== "string" || !allowed.has(claim.source_document_id))) {
+    throw new Error("Invalid voice evidence claim.");
+  }
+  const references = [...new Set<string>([...parsed.references, ...claims.map((claim) => claim.source_document_id)])];
+  if (parsed.kind === "response" && !references.length) throw new Error("The voice response did not cite evidence.");
+  return { kind: parsed.kind, speech: parsed.speech.trim(), references, claims };
+}

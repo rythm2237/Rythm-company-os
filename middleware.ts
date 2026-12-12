@@ -60,6 +60,7 @@ const MEETING_API_LIMITS: Record<string, { limit: number; windowSeconds: number 
   "/api/meetings/legal-triage": { limit: 10, windowSeconds: 60 },
   "/api/meetings/ceo-contribute": { limit: 30, windowSeconds: 60 },
   "/api/meetings/close": { limit: 20, windowSeconds: 60 },
+  "/api/meetings/voice": { limit: 75, windowSeconds: 60 },
 };
 
 function routeMatches(pathname: string, prefix: string) {

@@ -290,3 +290,9 @@
 .liveRail{transform:none;visibility:hidden;opacity:0;pointer-events:none;transition:opacity .18s ease}
 .liveRailOpen{visibility:visible;opacity:1;pointer-events:auto}
 .panelCard li b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+
+.voicePilot{position:absolute;z-index:2;bottom:104px;left:50%;transform:translateX(-50%);width:min(420px,calc(100% - 24px));max-height:38vh;overflow:auto;padding:12px;background:#172337;border:1px solid #52627b;border-radius:12px;color:#f4f7fb;box-shadow:0 6px 24px #0006}
+.voicePilot p{margin:8px 0 0;overflow-wrap:anywhere}
+.voicePilot p:empty{display:none}
+.voicePilot select{max-width:180px}
+@media(max-width:900px){.voicePilot{bottom:76px}}

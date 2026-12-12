@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import type { AgentProvider } from "@/lib/agent-builder";
 import { escalationDecision, routeRequestV2, RoutingPolicyError, type RouteRequestInput } from "@/lib/ai/adaptive-router";
 import { validateProviderResult } from "@/lib/ai/provider-routing-policy";
-import type { AiGatewayAttachment, AiProviderAdapter, ProviderExecutionInput, ProviderExecutionResult, ProviderInstructionInput, ProviderUsage } from "@/lib/ai/gateway-contracts";
+import type { AiGatewayAttachment, AiProviderAdapter, AiResponseSchema, ProviderExecutionInput, ProviderExecutionResult, ProviderInstructionInput, ProviderUsage } from "@/lib/ai/gateway-contracts";
 import type { AgentRoutingPolicy, ModelTier, RoutingDecision, TenantAiPolicy } from "@/lib/ai/routing-types";
 
 const OPTIMIZER_SYSTEM = `You are the RYTHM Agent Architect. Convert the supplied structured Agent Blueprint into a production-quality system instruction for one AI Agent.
@@ -39,6 +39,7 @@ export type RunAgentInput = {
   attachmentFailurePolicy?: "fail" | "retry_without_binary";
   mode?: "chat" | "task";
   maxOutputTokens?: number;
+  responseSchema?: AiResponseSchema;
   timeoutMs?: number;
   agentPolicy?: AgentRoutingPolicy;
   tenantPolicy?: TenantAiPolicy;
@@ -163,6 +164,7 @@ export async function runAgentDetailed(input: RunAgentInput, resolveAdapter = ge
       attachments: input.attachments,
       attachmentFailurePolicy: input.attachmentFailurePolicy,
       maxOutputTokens: input.maxOutputTokens,
+      responseSchema: input.responseSchema,
       timeoutMs: input.timeoutMs,
       singleAttempt: input.singleAttempt,
       provider: current.selectedProvider,
@@ -171,6 +173,9 @@ export async function runAgentDetailed(input: RunAgentInput, resolveAdapter = ge
       prompt,
       reasoningLevel: current.reasoningLevel,
     };
+    if (concrete.responseSchema && concrete.provider !== "openai") {
+      throw new Error("The selected provider does not support this structured response contract.");
+    }
     input.beforeProviderAttempt?.(current, concrete);
     await input.onRoutingDecision?.(current);
     attemptedModels.push({ provider: current.selectedProvider, model: current.selectedModel });
@@ -290,6 +295,7 @@ async function runWithOpenAI(input: ProviderExecutionInput) {
     // GPT-4 models do not accept reasoning-specific request parameters.
     reasoning: input.reasoningLevel && !/^gpt-4(?:[.o-]|$)/i.test(input.model) ? { effort: input.reasoningLevel } : undefined,
     max_output_tokens: Math.max(1, Math.min(16_000, input.maxOutputTokens ?? 3200)),
+    ...(input.responseSchema ? { text: { format: { type: "json_schema", strict: true, ...input.responseSchema } } } : {}),
     store: false,
     input: [
       { role: "system", content: [{ type: "input_text", text: input.systemInstructions }] },
