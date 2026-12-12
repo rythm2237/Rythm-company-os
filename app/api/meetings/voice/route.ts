@@ -8,7 +8,7 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { connectVoiceTranscription, disconnectVoiceTranscription, synthesizeVoice } from "@/lib/meetings/voice-openai";
-import { addressedAgent, evidenceQuery, nextVoiceAgent, parseVoiceReply, voiceReplySchema, voiceNames, type VoiceAgent } from "@/lib/meetings/voice-turn";
+import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, voiceReplySchema, voiceNames, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -130,7 +130,7 @@ export async function POST(request: Request) {
     if (recipient && !target) return fail("The addressed agent is unavailable.", 400);
     const content = [
       target ? `[To ${target.agent_code}]` : "",
-      body.uncertain === true ? "[Transcription confidence is low. Ask the chair to confirm.]" : "",
+      body.uncertain === true ? uncertainSpeechMarker : "",
       body.content.trim(),
     ].filter(Boolean).join(" ");
     const result = await step("human", { eventId, agentId: target?.id, content });
@@ -157,11 +157,24 @@ export async function POST(request: Request) {
   const turnId = randomUUID();
   const allowance = Math.min(textAllowance, Number(entitlement?.max_ai_cost_per_request ?? Infinity) - speechAllowance);
   if (allowance <= 0) return fail("Voice response exceeds the request budget.");
-  const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: allowance + speechAllowance });
+  const uncertain = chair.content.includes(uncertainSpeechMarker);
+  const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: (uncertain ? 0 : allowance) + speechAllowance });
   if (claim.error) return fail(claim.error);
 
   let phase = "evidence lookup";
+  const sendSpeech = async (speech: string, content: string, clarify: boolean) => {
+    // Check the floor again before invoking the speech provider.
+    const prepared = await step("prepare", { eventId: turnId, content, clarify });
+    if (prepared.error) return fail(prepared.error);
+    phase = "speech synthesis";
+    const audio = await synthesizeVoice(speech, voiceNames[agents.indexOf(agent)], user.id);
+    return json({ turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content });
+  };
   try {
+    if (uncertain) {
+      const question = clarifyVoiceSpeech(session.language, chair.content);
+      return await sendSpeech(question, question, true);
+    }
     const query = evidenceQuery(chair.content, meeting.title + " " + agenda);
     const { data: docs, error: evidenceError } = await supabase.rpc("meeting_project_evidence", {
       p_org: organizationId, p_project: session.project_id, p_query: query,
@@ -223,23 +236,13 @@ export async function POST(request: Request) {
         throw new Error("The agent could not verify the cited evidence.");
       }
     }
-    if (chair.content.includes("[Transcription confidence is low. Ask the chair to confirm.]") && answer.kind !== "clarify") {
-      throw new Error("Uncertain speech requires clarification.");
-    }
     if (answer.kind === "pass") {
       const discarded = await step("discard", { eventId: turnId });
       return discarded.error ? fail(discarded.error) : json({ continue: discarded.continue });
     }
     const cited = answer.references.map((ref) => references.get(ref)).join("; ");
     const content = answer.speech + (cited ? `\n[Sources: ${cited}]` : "");
-    // Check the floor again after inference, before invoking the speech provider.
-    const prepared = await step("prepare", { eventId: turnId, content, clarify: answer.kind === "clarify" });
-    if (prepared.error) return fail(prepared.error);
-    phase = "speech synthesis";
-    const audio = await synthesizeVoice(answer.speech, voiceNames[agents.indexOf(agent)], user.id);
-    return json({
-      turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content,
-    });
+    return await sendSpeech(answer.speech, content, answer.kind === "clarify");
   } catch {
     // Failed or unheard speech cannot become evidence. Reservations remain charged.
     await step("discard", { eventId: turnId });

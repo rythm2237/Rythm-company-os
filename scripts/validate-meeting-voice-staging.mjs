@@ -278,9 +278,9 @@ try {
   await panel.getByText("Listening for the chair…").waitFor();
   await panel.getByRole("combobox").selectOption({ label: "Mira" });
   const before = (await transcript()).at(-1)?.turn_index ?? 0;
-  await speak(page, "Mira, is the corrected rollout for that other date?");
+  await speak(page, "Is the rollout for the other date?");
   await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
-  await speak(page, "I confirm I meant the warehouse capacity check before the approved March eighteenth rollout. Please state that dependency.");
+  await speak(page, "The warehouse capacity check comes before the March eighteenth rollout.");
   await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
   const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
   assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);

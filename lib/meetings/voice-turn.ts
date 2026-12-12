@@ -1,3 +1,14 @@
+export const uncertainSpeechMarker = "[Transcription confidence is low. Ask the chair to confirm.]";
+
+export function clarifyVoiceSpeech(language: string, transcript: string) {
+  const lower = language.toLowerCase();
+  if (/persian|farsi|فارسی/.test(lower)) return "بخشی از جمله واضح نبود. می‌توانید جزئیاتی را که باید بررسی کنم دوباره بگویید؟";
+  if (/german|deutsch/.test(lower)) return "Ein Teil war akustisch nicht klar. Können Sie bitte das Detail wiederholen, das ich prüfen soll?";
+  if (/hungarian|magyar/.test(lower)) return "A mondat egy része nem volt érthető. Megismételné, melyik részletet ellenőrizzem?";
+  if (/\b(date|rollout|schedule)\b/i.test(transcript)) return "I couldn't make out which date you meant. Which date or rollout detail should I confirm?";
+  return "Part of that was unclear. Could you repeat the specific detail you want me to check?";
+}
+
 export type VoiceAgent = {
   id: string;
   agent_code: string;
