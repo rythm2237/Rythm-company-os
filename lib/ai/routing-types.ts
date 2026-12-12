@@ -133,6 +133,7 @@ export type AgentRoutingPolicy = {
 };
 
 export type TenantAiPolicy = {
+  allowedProviders?: ProviderCapability["provider"][];
   allowedTiers?: ModelTier[];
   aiBudgetLimit?: number | null;
   remainingAiAllowance?: number | null;

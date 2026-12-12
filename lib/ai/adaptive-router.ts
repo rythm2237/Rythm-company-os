@@ -42,6 +42,7 @@ export type RouteRequestInput = {
   forcedTier?: ModelTier;
   runtimeEnvironment?: string;
   environment?: NodeJS.ProcessEnv;
+  allowedProviders?: readonly ProviderCapability["provider"][];
   excludedModels?: Array<{ provider: ProviderCapability["provider"]; model: string }>;
 };
 
@@ -97,6 +98,7 @@ function selectCandidate(input: {
   environment: NodeJS.ProcessEnv;
   forcedTier?: ModelTier;
   excludedModels?: RouteRequestInput["excludedModels"];
+  allowedProviders?: RouteRequestInput["allowedProviders"];
 }) {
   const rejectedReasonCodes: RoutingReasonCode[] = [];
   const allowedTiers = input.tenant?.allowedTiers?.length ? new Set(input.tenant.allowedTiers) : null;
@@ -104,6 +106,10 @@ function selectCandidate(input: {
   const requestedLegacyTier = clampTier(input.forcedTier ?? input.intelligence.recommendedTier, input.policy.minimumTier, input.policy.maximumTier);
   if (requestedLegacyTier !== (input.forcedTier ?? input.intelligence.recommendedTier)) rejectedReasonCodes.push("POLICY_TIER_CLAMPED");
   let candidates = getModelRegistry(input.environment).filter((candidate) => {
+    if (input.allowedProviders && !input.allowedProviders.includes(candidate.provider)) {
+      rejectedReasonCodes.push("ENTITLEMENT_CONSTRAINED");
+      return false;
+    }
     if (candidate.availability !== "available" || excluded.has(`${candidate.provider}:${candidate.model}`)) {
       rejectedReasonCodes.push("MODEL_UNAVAILABLE");
       return false;
@@ -173,6 +179,13 @@ function selectCandidate(input: {
 
 function fixedDecision(input: RouteRequestInput, intelligence: ReturnType<typeof deterministicRequestIntelligence>, policy: ModelPolicy, requestId: string, runtimeEnvironment: string, environment: NodeJS.ProcessEnv): RoutingDecision | null {
   if (policy.mode !== "fixed" || !policy.fixedProvider || !policy.fixedModel) return null;
+  if (input.excludedModels?.some(({ provider, model }) => provider === policy.fixedProvider && model === policy.fixedModel)) {
+    if (policy.fixedModelFallback === "adaptive") return null;
+    throw new RoutingPolicyError("The fixed model was already attempted.", ["FIXED_MODEL_UNAVAILABLE"]);
+  }
+  if (input.allowedProviders && !input.allowedProviders.includes(policy.fixedProvider)) {
+    throw new RoutingPolicyError("The fixed model provider is outside the allowlist.", ["ENTITLEMENT_CONSTRAINED", "FIXED_MODEL_UNAVAILABLE"]);
+  }
   const eligibility = getProviderEligibility(policy.fixedProvider, runtimeEnvironment, environment);
   if (!eligibility.eligible) {
     throw new RoutingPolicyError("The explicit fixed model provider is unavailable or not Production-approved.", [
@@ -232,7 +245,7 @@ export function routeRequestV2(input: RouteRequestInput): RoutingDecision {
   const fixed = fixedDecision(input, intelligence, policy, requestId, runtimeEnvironment, environment);
   if (fixed) return fixed;
 
-  const { selected, selectionReasonCodes, maxOutputTokens } = selectCandidate({ intelligence, policy, tenant: input.tenant, runtimeEnvironment, environment, forcedTier: input.forcedTier, excludedModels: input.excludedModels });
+  const { selected, selectionReasonCodes, maxOutputTokens } = selectCandidate({ intelligence, policy, tenant: input.tenant, runtimeEnvironment, environment, forcedTier: input.forcedTier, excludedModels: input.excludedModels, allowedProviders: input.allowedProviders });
   const reasonCodes = [...new Set([...intelligence.reasonCodes, ...selectionReasonCodes])];
   return {
     ...intelligence,

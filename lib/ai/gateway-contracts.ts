@@ -25,7 +25,9 @@ export type AiGatewayFeature =
   | "boardroom.summary"
   | "boardroom.legal_triage"
   | "boardroom.legal_review"
-  | "internal.unspecified";
+  | "internal.unspecified"
+  | "workspace.chat"
+  | "workspace.prompt_enhancement";
 
 export type AiGatewayAttachment = {
   filename: string;
@@ -105,6 +107,8 @@ export type ProviderExecutionInput = {
   attachments?: AiGatewayAttachment[];
   attachmentFailurePolicy?: "fail" | "retry_without_binary";
   timeoutMs?: number;
+  /** Budget-reserved requests permit one transport attempt. */
+  singleAttempt?: boolean;
   maxOutputTokens?: number;
   reasoningLevel?: RoutingDecision["reasoningLevel"];
 };
