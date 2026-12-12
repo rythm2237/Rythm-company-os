@@ -11,6 +11,10 @@ concurrency:
 jobs:
   verify:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'pilot/live-voice-retro'
+    strategy:
+      fail-fast: false
+      matrix:
+        args: ["", "--discovery"]
     environment: w02-staging
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -32,4 +36,4 @@ jobs:
           STAGING_PUBLIC_KEY: ${{ secrets.W02_STAGING_ANON_KEY }}
           STAGING_ADMIN_KEY: ${{ secrets.W02_STAGING_SERVICE_ROLE_KEY }}
           STAGING_OPENAI_KEY: ${{ secrets.W02_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
-        run: node scripts/validate-meeting-voice-staging.mjs
+        run: node scripts/validate-meeting-voice-staging.mjs ${{ matrix.args }}

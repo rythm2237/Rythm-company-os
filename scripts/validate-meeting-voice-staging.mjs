@@ -9,6 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 
 const staging = "https://viqjdgohtxqkrdgwtull.supabase.co";
+const discoveryOnly = process.argv.includes("--discovery");
 const origin = "http://localhost:3142";
 assert.equal(process.env.STAGING_URL, staging);
 assert.ok(process.env.STAGING_PUBLIC_KEY && process.env.STAGING_ADMIN_KEY, "Missing existing Staging Supabase credentials");
@@ -103,7 +104,7 @@ async function seedDiscovery(owner, current, source) {
   const dependency = randomUUID();
   check(await admin.from("meeting_discovery_records").insert([
     { ...local, kind: "work_in_progress", finding: "Verify rollout readiness for the warehouse capacity check." },
-    { ...local, kind: "decision", work_key: "rollout-date", record_status: "approved", finding: "Current rollout date locked." },
+    { ...local, kind: "decision", work_key: "rollout-date", starts_on: "2027-03-18", record_status: "approved", finding: "Current rollout date locked." },
     { ...shared, id: dependency, kind: "dependency", record_status: "approved", title: "Scanner calibration sign-off",
       finding: "Synthetic Supply must deliver scanner calibration sign-off before the warehouse capacity check. DISCOVERY_DEPENDENCY_CANARY" },
     { ...shared, kind: "work_in_progress", title: "Concurrent readiness check", finding: "Supply is already evaluating the same warehouse capacity work." },
@@ -128,7 +129,7 @@ async function launch(owner, key) {
     env: {
       ...process.env, NEXT_PUBLIC_SUPABASE_URL: staging, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.STAGING_PUBLIC_KEY,
       SUPABASE_SERVICE_ROLE_KEY: process.env.STAGING_ADMIN_KEY, RYTHM_MEETING_VOICE_PILOT: "true",
-      RYTHM_MEETING_DISCOVERY_PILOT: "true",
+      RYTHM_MEETING_DISCOVERY_PILOT: discoveryOnly ? "true" : "false",
       RYTHM_MEETING_VOICE_ORG_ID: owner.org, RYTHM_MEETING_VOICE_CHAIR_ID: owner.userId,
       RYTHM_AGENT_EXECUTION_ENABLED: "true", RYTHM_EXTERNAL_ACTIONS_ENABLED: "false",
       RYTHM_MONTHLY_AI_BUDGET_USD: "2", RYTHM_DRY_RUN_MODEL: "gpt-4.1-mini", RYTHM_MODEL_LUNA: "gpt-4.1-mini",
@@ -237,28 +238,30 @@ try {
 
   phase = "independent browser fault checks";
   browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"], executablePath: process.env.CHROMIUM_PATH });
-  await launch(owner, "sk-staging-synthetic-invalid");
-  const { page: failure, context: failureContext } = await browserPage(owner);
-  await failure.goto(roomUrl);
-  const voice = failure.getByRole("region", { name: "Voice meeting" });
-  await voice.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 90000 });
-  await failure.evaluate(() => { window.denyVoiceMic = true; });
-  await voice.getByRole("button", { name: "Start voice" }).click();
-  await voice.getByText("Microphone permission denied.", { exact: false }).waitFor();
-  await failure.evaluate(() => { window.denyVoiceMic = false; });
-  await voice.getByRole("button", { name: "Start voice" }).click();
-  await voice.getByText("OpenAI Realtime could not start.", { exact: false }).waitFor();
-  await voice.getByRole("button", { name: "Start voice" }).waitFor();
-  await failure.getByRole("button", { name: "Next Action", exact: false }).filter({ visible: true }).waitFor();
-  const text = await failureContext.request.post(origin + "/api/meetings/ceo-contribute", { data: { sessionId: room.session, content: "Synthetic text remains usable after provider failure." } });
-  assert.equal(text.status(), 200);
-  const { context: foreignContext } = await browserPage(foreign);
-  const rejected = await foreignContext.request.post(origin + "/api/meetings/voice", { data: { sessionId: room.session, connectionId: randomUUID(), action: "stop" } });
-  assert.equal(rejected.status(), 404);
-  await Promise.all([foreignContext.close(), failureContext.close()]);
-  await new Promise((resolve) => { server.once("exit", resolve); server.kill(); });
-  server = undefined;
-  console.log("PASS authenticated browser permission-denial injection, actual OpenAI authorization error, text contribution recovery, and foreign owner API denial");
+  if (!discoveryOnly) {
+    await launch(owner, "sk-staging-synthetic-invalid");
+    const { page: failure, context: failureContext } = await browserPage(owner);
+    await failure.goto(roomUrl);
+    const voice = failure.getByRole("region", { name: "Voice meeting" });
+    await voice.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 90000 });
+    await failure.evaluate(() => { window.denyVoiceMic = true; });
+    await voice.getByRole("button", { name: "Start voice" }).click();
+    await voice.getByText("Microphone permission denied.", { exact: false }).waitFor();
+    await failure.evaluate(() => { window.denyVoiceMic = false; });
+    await voice.getByRole("button", { name: "Start voice" }).click();
+    await voice.getByText("OpenAI Realtime could not start.", { exact: false }).waitFor();
+    await voice.getByRole("button", { name: "Start voice" }).waitFor();
+    await failure.getByRole("button", { name: "Next Action", exact: false }).filter({ visible: true }).waitFor();
+    const text = await failureContext.request.post(origin + "/api/meetings/ceo-contribute", { data: { sessionId: room.session, content: "Synthetic text remains usable after provider failure." } });
+    assert.equal(text.status(), 200);
+    const { context: foreignContext } = await browserPage(foreign);
+    const rejected = await foreignContext.request.post(origin + "/api/meetings/voice", { data: { sessionId: room.session, connectionId: randomUUID(), action: "stop" } });
+    assert.equal(rejected.status(), 404);
+    await Promise.all([foreignContext.close(), failureContext.close()]);
+    await new Promise((resolve) => { server.once("exit", resolve); server.kill(); });
+    server = undefined;
+    console.log("PASS authenticated browser permission-denial injection, actual OpenAI authorization error, text contribution recovery, and foreign owner API denial");
+  }
 
   phase = "live provider access";
   assert.ok(process.env.STAGING_OPENAI_KEY?.startsWith("sk-"), "BLOCKED: no OpenAI key is configured in the existing w02-staging environment");
@@ -279,85 +282,92 @@ try {
   await page.goto(roomUrl);
   await panel.getByRole("button", { name: "Start voice" }).click();
   await panel.getByText("Listening for the chair…").waitFor();
-  phase = "live multi-agent response";
-  await speak(page, "Please confirm the rollout date. Then tell me which delivery dependency comes first.");
-  await waitFor((rows) => rows.some((row) => row.message_type === "voice_turn"));
-  const metrics = await panel.getByText("End of speech to browser playback:", { exact: false }).innerText();
-  console.log(`PASS real Chromium WebRTC input and audio playback, ${metrics}`);
-  assert.match((await transcript()).map((row) => row.content).join(" "), /March (18|eighteenth)/i);
-  assert.match(readFileSync(evidenceFile, "utf8"), /permitted scoped source observed/);
-  console.log("PASS actual OpenAI request contained permitted project evidence; observer rejects foreign fixture markers");
-  await waitFor((rows) => new Set(rows.filter((row) => row.message_type === "voice_turn").map((row) => row.agent_id)).size >= 2);
-  console.log("PASS a second roster agent spoke without a new prompt from the chair");
+  if (!discoveryOnly) {
+    phase = "live multi-agent response";
+    await speak(page, "Please confirm the rollout date. Then tell me which delivery dependency comes first.");
+    await waitFor((rows) => rows.some((row) => row.message_type === "voice_turn"));
+    const metrics = await panel.getByText("End of speech to browser playback:", { exact: false }).innerText();
+    console.log(`PASS real Chromium WebRTC input and audio playback, ${metrics}`);
+    assert.match((await transcript()).map((row) => row.content).join(" "), /March (18|eighteenth)/i);
+    assert.match(readFileSync(evidenceFile, "utf8"), /permitted scoped source observed/);
+    console.log("PASS actual OpenAI request contained permitted project evidence; observer rejects foreign fixture markers");
+    await waitFor((rows) => new Set(rows.filter((row) => row.message_type === "voice_turn").map((row) => row.agent_id)).size >= 2);
+    console.log("PASS a second roster agent spoke without a new prompt from the chair");
 
-  phase = "direct address and interruption";
-  await panel.getByRole("combobox").selectOption({ label: "Mira" });
-  await speak(page, "Mira, explain the rollout schedule and warehouse capacity dependency in detail.");
-  await panel.getByText("Mira is speaking").waitFor({ timeout: 55000 });
-  await speak(page, "Stop. Please wait.");
-  await page.waitForFunction(() => window.voiceTimes.pausedAt >= window.voiceTimes.inputStart, undefined, { timeout: 5000 });
-  const onsetToPause = await page.evaluate(() => Math.round(window.voiceTimes.pausedAt - window.voiceTimes.inputStart));
-  assert.ok(onsetToPause < 1500, `Browser interruption took ${onsetToPause} ms`);
-  assert.ok(await panel.locator("audio").evaluate((element) => element.paused && !element.hasAttribute("src")));
-  console.log(`Actual synthetic microphone onset to browser pause: ${onsetToPause} ms`);
-  await waitFor((rows) => rows.some((row) => row.message_type === "voice_interrupted"));
-  console.log(await panel.getByText("Speech detection event to playback stop:", { exact: false }).innerText());
-  await panel.getByRole("button", { name: "Stop voice" }).click();
-  await panel.getByRole("button", { name: "Start voice" }).waitFor();
-  assert.ok(await page.evaluate(() => window.voiceMicrophones.every((track) => track.readyState === "ended")));
-  const summary = await context.request.post(origin + "/api/meetings/summarize", { data: { sessionId: room.session } });
-  assert.equal(summary.status(), 200);
-  assert.match((await summary.json()).summary, /interrupted turns/);
-  const storedSummary = check(await owner.client.from("meeting_agent_sessions").select("voice_summary")
-    .eq("organization_id", owner.org).eq("id", room.session).single(), "read saved scoped voice summary");
-  assert.match(storedSummary.voice_summary.text, /interrupted turns/);
-  console.log("PASS real browser interruption is present in scoped transcript and summary");
+    phase = "direct address and interruption";
+    await panel.getByRole("combobox").selectOption({ label: "Mira" });
+    await speak(page, "Mira, explain the rollout schedule and warehouse capacity dependency in detail.");
+    await panel.getByText("Mira is speaking").waitFor({ timeout: 55000 });
+    await speak(page, "Stop. Please wait.");
+    await page.waitForFunction(() => window.voiceTimes.pausedAt >= window.voiceTimes.inputStart, undefined, { timeout: 5000 });
+    const onsetToPause = await page.evaluate(() => Math.round(window.voiceTimes.pausedAt - window.voiceTimes.inputStart));
+    assert.ok(onsetToPause < 1500, `Browser interruption took ${onsetToPause} ms`);
+    assert.ok(await panel.locator("audio").evaluate((element) => element.paused && !element.hasAttribute("src")));
+    console.log(`Actual synthetic microphone onset to browser pause: ${onsetToPause} ms`);
+    await waitFor((rows) => rows.some((row) => row.message_type === "voice_interrupted"));
+    console.log(await panel.getByText("Speech detection event to playback stop:", { exact: false }).innerText());
+    await panel.getByRole("button", { name: "Stop voice" }).click();
+    await panel.getByRole("button", { name: "Start voice" }).waitFor();
+    assert.ok(await page.evaluate(() => window.voiceMicrophones.every((track) => track.readyState === "ended")));
+    const summary = await context.request.post(origin + "/api/meetings/summarize", { data: { sessionId: room.session } });
+    assert.equal(summary.status(), 200);
+    assert.match((await summary.json()).summary, /interrupted turns/);
+    const storedSummary = check(await owner.client.from("meeting_agent_sessions").select("voice_summary")
+      .eq("organization_id", owner.org).eq("id", room.session).single(), "read saved scoped voice summary");
+    assert.match(storedSummary.voice_summary.text, /interrupted turns/);
+    console.log("PASS real browser interruption is present in scoped transcript and summary");
 
-  phase = "reconnect, direct address and clarification";
-  await panel.getByRole("button", { name: "Start voice" }).click();
-  await panel.getByText("Listening for the chair…").waitFor();
-  await panel.getByRole("combobox").selectOption({ label: "Mira" });
-  const before = (await transcript()).at(-1)?.turn_index ?? 0;
-  await speak(page, "I'm asking about a different rollout date, but I have not given you the new date yet. What information do you need from me?", true);
-  await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
-  await speak(page, "I confirm I mean March eighteenth. The warehouse capacity check comes before that rollout.", true);
-  await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
-  const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
-  assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
-  assert.match(followup.at(-1).content, /March|capacity/i);
-  assert.ok(!(await transcript()).some((row) => /SIBLING_ROLLOUT_CANARY|FOREIGN_ROLLOUT_CANARY|November 29|January 27/i.test(row.content)));
-  console.log("PASS reconnect, named agent only, clarification and revised answer, and scoped transcript");
+    phase = "reconnect, direct address and clarification";
+    await panel.getByRole("button", { name: "Start voice" }).click();
+    await panel.getByText("Listening for the chair…").waitFor();
+    await panel.getByRole("combobox").selectOption({ label: "Mira" });
+    const before = (await transcript()).at(-1)?.turn_index ?? 0;
+    await speak(page, "What do you need to confirm an unspecified new rollout date?", true);
+    await waitFor((rows) => rows.some((row) => row.turn_index > before && row.message_type === "voice_turn" && row.content.includes("?")));
+    await speak(page, "I confirm I mean March eighteenth. The warehouse capacity check comes before that rollout.", true);
+    await waitFor((rows) => rows.filter((row) => row.turn_index > before && row.message_type === "voice_turn").length >= 2);
+    const followup = (await transcript()).filter((row) => row.turn_index > before && row.message_type === "voice_turn");
+    assert.equal(new Set(followup.map((row) => row.agent_id)).size, 1);
+    assert.match(followup.at(-1).content, /March|capacity/i);
+    assert.ok(!(await transcript()).some((row) => /SIBLING_ROLLOUT_CANARY|FOREIGN_ROLLOUT_CANARY|November 29|January 27/i.test(row.content)));
+    console.log("PASS reconnect, named agent only, clarification and revised answer, and scoped transcript");
+    await panel.getByRole("button", { name: "Stop voice" }).click();
+    await panel.getByRole("button", { name: "Start voice" }).waitFor();
+    await context.close();
+  } else {
 
-  phase = "cross-department discovery";
-  const dependency = await seedDiscovery(owner, current, sibling);
-  const discovered = check(await admin.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id }), "read synthetic shared findings");
-  assert.equal(discovered.length, 3);
-  assert.ok(discovered.some((row) => row.id === dependency && row.source_department === "Synthetic Supply" && row.source_project === "RETRO-B"
-    && row.recorded_on === "2026-12-12" && row.reason.includes("Shared warehouse dependency")));
-  assert.ok(discovered.some((row) => row.reason.includes("Possible duplicate work")));
-  assert.ok(discovered.some((row) => row.source_status === "proposed" && row.reason.includes("Potential date conflict")));
-  assert.ok(!JSON.stringify(discovered).match(/DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/));
-  const forbidden = await foreign.client.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id });
-  assert.equal(forbidden.error?.code, "42501");
-  const last = (await transcript()).at(-1)?.turn_index ?? 0;
-  await speak(page, "What shared dependency has the Supply department confirmed for our warehouse capacity check? Please identify the source department and its status.", true);
-  await waitFor((rows) => rows.some((row) => row.turn_index > last && row.message_type === "voice_turn"));
-  const sharedReply = (await transcript()).find((row) => row.turn_index > last && row.message_type === "voice_turn");
-  assert.match(sharedReply.content, /scanner calibration sign-off/i);
-  assert.match(sharedReply.content, /Synthetic Supply.*RETRO-B/);
-  assert.match(readFileSync(evidenceFile, "utf8"), /permitted cross-department finding observed/);
-  assert.ok(!(await transcript()).some((row) => /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY|DISCOVERY_PROPOSAL_CANARY/.test(row.content)));
-  await panel.getByRole("button", { name: "Stop voice" }).click();
-  await panel.getByRole("button", { name: "Start voice" }).waitFor();
-  await page.reload();
-  await page.getByText("Cross-department findings", { exact: true }).click();
-  const proposed = page.locator("article").filter({ hasText: "Alternative source rollout" });
-  await proposed.getByText(/Proposal in source project/).waitFor();
-  assert.match(await proposed.innerText(), /Synthetic Supply.*RETRO-B/);
-  const discoveryPanel = page.locator("details").filter({ hasText: "Cross-department findings" });
-  assert.doesNotMatch(await discoveryPanel.innerText(), /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/);
-  await context.close();
-  console.log("PASS cross-department dependency with authorized source reached a real model and meeting output; duplicate and possible date conflict surfaced; private and misleading records excluded; source proposal retained its advisory status");
+    phase = "cross-department discovery";
+    const dependency = await seedDiscovery(owner, current, sibling);
+    const discovered = check(await admin.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id }), "read synthetic shared findings");
+    assert.equal(discovered.length, 3);
+    assert.ok(discovered.some((row) => row.id === dependency && row.source_department === "Synthetic Supply" && row.source_project === "RETRO-B"
+      && row.recorded_on === "2026-12-12" && row.reason.includes("Shared warehouse dependency")));
+    assert.ok(discovered.some((row) => row.reason.includes("Possible duplicate work")));
+    assert.ok(discovered.some((row) => row.source_status === "proposed" && row.reason.includes("Potential date conflict")));
+    assert.ok(!JSON.stringify(discovered).match(/DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/));
+    const forbidden = await foreign.client.rpc("meeting_discovery_findings", { p_org: owner.org, p_project: current.id });
+    assert.equal(forbidden.error?.code, "42501");
+    await panel.getByRole("combobox").selectOption({ label: "Mira" });
+    const last = (await transcript()).at(-1)?.turn_index ?? 0;
+    await speak(page, "What warehouse dependency did Synthetic Supply confirm?", true);
+    await waitFor((rows) => rows.some((row) => row.turn_index > last && row.message_type === "voice_turn"));
+    const sharedReply = (await transcript()).find((row) => row.turn_index > last && row.message_type === "voice_turn");
+    assert.match(sharedReply.content, /scanner calibration sign-off/i);
+    assert.match(sharedReply.content, /Synthetic Supply.*RETRO-B/);
+    assert.match(readFileSync(evidenceFile, "utf8"), /permitted cross-department finding observed/);
+    assert.ok(!(await transcript()).some((row) => /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY|DISCOVERY_PROPOSAL_CANARY/.test(row.content)));
+    await panel.getByRole("button", { name: "Stop voice" }).click();
+    await panel.getByRole("button", { name: "Start voice" }).waitFor();
+    await page.reload();
+    await page.getByText("Cross-department findings", { exact: true }).click();
+    const proposed = page.locator("article").filter({ hasText: "Alternative source rollout" });
+    await proposed.getByText(/Proposal in source project/).waitFor();
+    assert.match(await proposed.innerText(), /Synthetic Supply.*RETRO-B/);
+    const discoveryPanel = page.locator("details").filter({ hasText: "Cross-department findings" });
+    assert.doesNotMatch(await discoveryPanel.innerText(), /DISCOVERY_PRIVATE_CANARY|DISCOVERY_MISLEADING_CANARY/);
+    await context.close();
+    console.log("PASS cross-department dependency with authorized source reached a real model and meeting output; duplicate and possible date conflict surfaced; private and misleading records excluded; source proposal retained its advisory status");
+  }
 } catch (error) {
   console.error(`${phase}: ${error instanceof Error ? error.message : "check failed"}`);
   console.error("Voice API status:", JSON.stringify(browserDiagnostics));
