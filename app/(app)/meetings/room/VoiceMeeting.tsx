@@ -23,6 +23,8 @@ type Result = {
   turnId?: string;
 };
 
+type Floor = { providerId?: string; eventId: string; ready: Promise<Result>; endedAt?: number; finalized?: boolean };
+
 type Run = {
   id: string;
   sequence: number;
@@ -31,7 +33,8 @@ type Run = {
   timer?: number;
   silenceTimer?: number;
   audioContext?: AudioContext;
-  floor?: { providerId: string; eventId: string; ready: Promise<Result>; endedAt?: number; finalized?: boolean; manualCommit?: string };
+  floor?: Floor;
+  committing: Floor[];
   lastLoudAt: number;
   playback?: { url: string; cancel: () => void };
 };
@@ -163,15 +166,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
 
   async function start() {
     if (runRef.current || active || disabled) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
+    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || typeof AudioContext === "undefined") {
       setStatus("Voice requires a supported browser and a secure connection.");
       return;
     }
-    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0 };
-    if (typeof AudioContext !== "undefined") {
-      run.audioContext = new AudioContext();
-      void run.audioContext.resume().catch(() => undefined);
-    }
+    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [] };
+    const audioContext = new AudioContext();
+    run.audioContext = audioContext;
+    void audioContext.resume().catch(() => undefined);
     runRef.current = run;
     recipientRef.current = "";
     setActive(true); onActive(true); setMetrics({}); setStatus("Connecting microphone…");
@@ -184,26 +186,41 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
         track.onended = () => { if (runRef.current === run) void stop("Microphone disconnected. Start voice to reconnect."); };
       }
       const channel = run.peer.createDataChannel("oai-events");
-      if (run.audioContext) {
-        const analyser = run.audioContext.createAnalyser();
-        analyser.fftSize = 1024;
-        run.audioContext.createMediaStreamSource(microphone).connect(analyser);
-        const waveform = new Float32Array(analyser.fftSize);
-        run.silenceTimer = window.setInterval(() => {
-          if (runRef.current !== run || run.audioContext?.state !== "running" || channel.readyState !== "open") return;
-          analyser.getFloatTimeDomainData(waveform);
-          const level = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
-          const now = performance.now();
-          if (level > 0.012) run.lastLoudAt = now;
-          const floor = run.floor;
-          // Some WebRTC streams suppress trailing silence. Give server VAD time to commit
-          // automatically, then explicitly commit only if it never reported an end.
-          if (!floor || floor.endedAt !== undefined || now - run.lastLoudAt < 1200) return;
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 1024;
+      audioContext.createMediaStreamSource(microphone).connect(analyser);
+      const waveform = new Float32Array(analyser.fftSize);
+      let loudSamples = 0;
+      run.silenceTimer = window.setInterval(() => {
+        if (runRef.current !== run || audioContext.state !== "running" || channel.readyState !== "open") return;
+        analyser.getFloatTimeDomainData(waveform);
+        const level = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
+        const now = performance.now();
+        loudSamples = level > 0.012 ? loudSamples + 1 : 0;
+        if (loudSamples > 0) run.lastLoudAt = now;
+        const floor = run.floor;
+        if (loudSamples >= 2 && (!floor || floor.endedAt !== undefined)) {
+          const started = performance.now();
+          if (run.playback) {
+            run.playback.cancel();
+            setMetrics((prior) => ({ ...prior, interrupt: Math.round(performance.now() - started) }));
+          }
+          const eventId = crypto.randomUUID();
+          const ready = postVoice(sessionId, run, "speech", { eventId, sequence: ++run.sequence });
+          run.floor = { eventId, ready };
+          void ready.then((result) => {
+            if (result.message && runRef.current === run) onMessage(result.message);
+          }).catch(() => {
+            if (runRef.current === run && run.floor?.eventId === eventId) void stop("Voice state changed. Start voice to reconnect.");
+          });
+          setCaption(""); setLiveText(""); setStatus("Chair speaking…"); onSpeaker("CEO");
+        } else if (floor && floor.endedAt === undefined && now - run.lastLoudAt >= 700) {
+          // Local turn detection keeps working when the WebRTC sender suppresses silence.
           floor.endedAt = run.lastLoudAt;
-          floor.manualCommit = "commit-" + floor.eventId;
-          channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: floor.manualCommit }));
-        }, 50);
-      }
+          run.committing.push(floor);
+          channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: "commit-" + floor.eventId }));
+        }
+      }, 50);
       channel.onopen = () => { if (runRef.current === run) setStatus("Listening for the chair…"); };
       channel.onclose = () => { if (runRef.current === run) void stop("Voice connection lost. Start voice to reconnect."); };
       run.peer.onconnectionstatechange = () => {
@@ -215,39 +232,24 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
         if (runRef.current !== run) return;
         try {
           const event = JSON.parse(String(data));
-          if (event.type === "input_audio_buffer.speech_started") {
-            if (run.floor?.providerId === event.item_id) return;
-            const started = performance.now();
-            if (run.playback) {
-              run.playback.cancel();
-              setMetrics((prior) => ({ ...prior, interrupt: Math.round(performance.now() - started) }));
-            }
-            const eventId = crypto.randomUUID();
-            const ready = postVoice(sessionId, run, "speech", { eventId, sequence: ++run.sequence });
-            run.floor = { providerId: event.item_id, eventId, ready };
-            run.lastLoudAt = performance.now();
-            void ready.then((result) => {
-              if (result.message && runRef.current === run) onMessage(result.message);
-            }).catch(() => { if (runRef.current === run && run.floor?.eventId === eventId) void stop("Voice state changed. Start voice to reconnect."); });
-            setCaption(""); setLiveText(""); setStatus("Chair speaking…"); onSpeaker("CEO");
+          const floor = run.floor;
+          if (event.type === "input_audio_buffer.committed") {
+            const committed = run.committing.shift();
+            if (committed) committed.providerId = event.item_id;
             return;
           }
-          const floor = run.floor;
           if (event.type === "error") {
-            if (floor?.manualCommit && event.error?.event_id === floor.manualCommit && event.error?.code === "input_audio_buffer_commit_empty") return;
+            if (event.error?.code === "input_audio_buffer_commit_empty") {
+              run.committing = run.committing.filter((pending) => event.error.event_id !== "commit-" + pending.eventId);
+              if (floor && event.error.event_id === "commit-" + floor.eventId) {
+                setLiveText(""); setStatus("No speech was transcribed. Please repeat."); onSpeaker("");
+              }
+              return;
+            }
             void stop("OpenAI Realtime disconnected. Start voice to reconnect.");
             return;
           }
-          if (!floor) return;
-          if (event.type === "input_audio_buffer.committed" && floor.manualCommit && !floor.finalized) {
-            floor.providerId = event.item_id;
-            floor.manualCommit = undefined;
-          }
-          if (floor.providerId !== event.item_id) return;
-          if (event.type === "input_audio_buffer.speech_stopped") {
-            floor.endedAt ??= performance.now();
-            floor.manualCommit = undefined;
-          }
+          if (!floor || floor.providerId !== event.item_id) return;
           if (event.type === "conversation.item.input_audio_transcription.delta") {
             setLiveText((text) => (text + String(event.delta ?? "")).slice(0, 4000));
           }

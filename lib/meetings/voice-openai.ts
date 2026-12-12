@@ -18,7 +18,7 @@ export async function connectVoiceTranscription(sdp: string, chair: string) {
     audio: { input: {
       transcription: { model: "gpt-4o-mini-transcribe-2025-12-15" },
       noise_reduction: { type: "near_field" },
-      turn_detection: { type: "server_vad", prefix_padding_ms: 300, silence_duration_ms: 650 },
+      turn_detection: null,
     } },
     include: ["item.input_audio_transcription.logprobs"],
   }));
