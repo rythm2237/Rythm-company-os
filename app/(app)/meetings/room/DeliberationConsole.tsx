@@ -19,6 +19,7 @@ type LegalReview = { id?: string; status?: string; outcome?: string | null; exec
 type Props = {
   sessionId: string;
   voiceEnabled?: boolean;
+  initialVoiceSummary?: string;
   meetingStatus: string;
   initialStatus: string;
   initialMessages: TranscriptMessage[];
@@ -72,7 +73,7 @@ async function postMeetingTurn(sessionId: string) {
 
 export default function DeliberationConsole({
   sessionId, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
-  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled,
+  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, initialVoiceSummary,
 }: Props) {
   const router = useRouter();
   const pauseRef = useRef(false);
@@ -90,7 +91,7 @@ export default function DeliberationConsole({
   const [ceoSending, setCeoSending] = useState(false);
   const [recipient, setRecipient] = useState("ALL");
   const [chairClosing, setChairClosing] = useState(false);
-  const [summary, setSummary] = useState("");
+  const [summary, setSummary] = useState(initialVoiceSummary ?? "");
   const [summarizing, setSummarizing] = useState(false);
   const [summaryLanguage, setSummaryLanguage] = useState("__meeting__");
   const [customSummaryLanguage, setCustomSummaryLanguage] = useState("");

@@ -17,6 +17,7 @@ const admin = createClient(staging, process.env.STAGING_ADMIN_KEY, options);
 const cleanup = [];
 let server;
 let browser;
+const browserDiagnostics = [];
 let phase = "fixture setup";
 const evidenceDir = mkdtempSync(join(tmpdir(), "rythm-voice-"));
 const evidenceFile = join(evidenceDir, "source-observation");
@@ -122,6 +123,18 @@ async function browserPage(owner) {
   await authCookies(context, owner);
   await context.addInitScript(() => {
     const audio = new AudioContext();
+    window.voiceEvents = [];
+    const createChannel = RTCPeerConnection.prototype.createDataChannel;
+    RTCPeerConnection.prototype.createDataChannel = function (...args) {
+      const channel = createChannel.apply(this, args);
+      channel.addEventListener("message", ({ data }) => {
+        try {
+          const event = JSON.parse(data);
+          window.voiceEvents.push({ type: event.type, item: event.item_id, code: event.error?.code });
+        } catch { /* Diagnostic observer only. */ }
+      });
+      return channel;
+    };
     const destination = audio.createMediaStreamDestination();
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.denyVoiceMic) throw new DOMException("Test permission denial", "NotAllowedError");
@@ -137,6 +150,13 @@ async function browserPage(owner) {
     };
   });
   const page = await context.newPage();
+  page.on("response", async (response) => {
+    if (new URL(response.url()).pathname !== "/api/meetings/voice") return;
+    const action = response.request().postDataJSON().action;
+    const status = response.status();
+    const error = status >= 400 ? await response.json().then((value) => value.error, () => undefined) : undefined;
+    browserDiagnostics.push({ action, status, error });
+  });
   return { page, context };
 }
 
@@ -225,6 +245,9 @@ try {
   const summary = await context.request.post(origin + "/api/meetings/summarize", { data: { sessionId: room.session } });
   assert.equal(summary.status(), 200);
   assert.match((await summary.json()).summary, /interrupted turns/);
+  const storedSummary = check(await owner.client.from("meeting_agent_sessions").select("voice_summary")
+    .eq("organization_id", owner.org).eq("id", room.session).single(), "read saved scoped voice summary");
+  assert.match(storedSummary.voice_summary.text, /interrupted turns/);
   console.log("PASS real browser interruption is present in scoped transcript and summary");
 
   phase = "reconnect, direct address and clarification";
@@ -247,6 +270,13 @@ try {
   console.log("PASS reconnect, named agent only, clarification and revised answer, and scoped transcript");
 } catch (error) {
   console.error(`${phase}: ${error instanceof Error ? error.message : "check failed"}`);
+  console.error("Voice API status:", JSON.stringify(browserDiagnostics));
+  for (const context of browser?.contexts() ?? []) {
+    for (const page of context.pages()) {
+      const events = await page.evaluate(() => window.voiceEvents ?? []).catch(() => []);
+      console.error("Realtime event types:", JSON.stringify(events));
+    }
+  }
   process.exitCode = 1;
 } finally {
   await browser?.close();

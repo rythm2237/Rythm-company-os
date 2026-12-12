@@ -85,12 +85,14 @@ export async function POST(request:Request){
     const summaryCostUsd=gateway.actualCostUsd??estimateCost(inputTokens,outputTokens,config.inputCostPerMillionUsd,config.outputCostPerMillionUsd);
     const sessionEstimatedCostUsd=Number(session.estimated_cost_usd??0)+summaryCostUsd;
     if(sessionEstimatedCostUsd>Number(session.budget_cap_usd??0)) return fail("Meeting summary would exceed the configured meeting AI budget cap.",409);
-    await supabase.from("meeting_agent_sessions").update({
+    const { error: saveError } = await supabase.from("meeting_agent_sessions").update({
       total_input_tokens:Number(session.total_input_tokens??0)+inputTokens,
       total_output_tokens:Number(session.total_output_tokens??0)+outputTokens,
       estimated_cost_usd:sessionEstimatedCostUsd,
+      ...(voiceRows?.data?.length ? { voice_summary: { text: summary, language: summaryLanguage, throughTurn: rows.at(-1)?.turn_index } } : {}),
       updated_at:new Date().toISOString(),
     }).eq("id",sessionId).eq("organization_id",organizationId);
+    if (saveError && voiceRows?.data?.length) return fail("The scoped voice summary could not be saved.",503);
     await supabase.from("audit_events").insert({organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.summary_generated",object_type:"meeting",object_id:meeting.id,risk_level:"low",payload:{session_id:sessionId,summary_language:summaryLanguage,correlation_id:gateway.correlationId,routing_mode:gateway.routingMode,selected_tier:gateway.routingDecision.selectedTier,provider:gateway.routingDecision.selectedProvider,model:gateway.routingDecision.selectedModel,input_tokens:inputTokens,output_tokens:outputTokens,estimated_cost_usd:summaryCostUsd,session_estimated_cost_usd:sessionEstimatedCostUsd,budget_cap_usd:Number(session.budget_cap_usd??0),external_actions:false}});
 
     return NextResponse.json({ok:true,summary,language:summaryLanguage,meetingLanguage:session.language,status:session.status,model:gateway.routingDecision.selectedModel,inputTokens,outputTokens,summaryCostUsd,sessionEstimatedCostUsd});

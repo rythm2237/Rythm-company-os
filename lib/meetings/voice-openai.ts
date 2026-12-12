@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 const endpoint = "https://api.openai.com/v1";
 
 function headers(chair: string) {
+  if (typeof window !== "undefined") throw new Error("OpenAI audio transport is server-only.");
   return {
     Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
     "OpenAI-Safety-Identifier": createHash("sha256").update(chair).digest("hex"),
@@ -22,7 +23,7 @@ export async function connectVoiceTranscription(sdp: string, chair: string) {
     include: ["item.input_audio_transcription.logprobs"],
   }));
   const response = await fetch(`${endpoint}/realtime/calls`, {
-    method: "POST", headers: headers(chair), body, signal: AbortSignal.timeout(12_000),
+    method: "POST", redirect: "error", headers: headers(chair), body, signal: AbortSignal.timeout(12_000),
   });
   const callId = response.headers.get("location")?.split("/").at(-1);
   if (!response.ok || !callId || !/^[\w-]+$/.test(callId)) throw new Error("Realtime connection failed.");
@@ -31,13 +32,13 @@ export async function connectVoiceTranscription(sdp: string, chair: string) {
 
 export async function disconnectVoiceTranscription(callId: string, chair: string) {
   await fetch(`${endpoint}/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
-    method: "POST", headers: headers(chair), signal: AbortSignal.timeout(4_000),
+    method: "POST", redirect: "error", headers: headers(chair), signal: AbortSignal.timeout(4_000),
   }).catch(() => undefined);
 }
 
 export async function synthesizeVoice(speech: string, voice: string, chair: string) {
   const response = await fetch(`${endpoint}/audio/speech`, {
-    method: "POST", headers: { ...headers(chair), "Content-Type": "application/json" },
+    method: "POST", redirect: "error", headers: { ...headers(chair), "Content-Type": "application/json" },
     body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: "mp3" }),
     signal: AbortSignal.timeout(15_000),
   });
