@@ -136,16 +136,25 @@ async function browserPage(owner) {
       return channel;
     };
     const destination = audio.createMediaStreamDestination();
+    window.voiceMicrophones = [];
+    window.voiceTimes = {};
+    document.addEventListener("playing", () => { window.voiceTimes.playingAt = performance.now(); }, true);
+    document.addEventListener("pause", () => { window.voiceTimes.pausedAt = performance.now(); }, true);
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.denyVoiceMic) throw new DOMException("Test permission denial", "NotAllowedError");
       await audio.resume();
-      return destination.stream.clone();
+      const stream = destination.stream.clone();
+      window.voiceMicrophones.push(...stream.getAudioTracks());
+      return stream;
     };
     window.speakVoiceFixture = async (samples) => {
       const buffer = await audio.decodeAudioData(Uint8Array.from(atob(samples), (char) => char.charCodeAt(0)).buffer);
       const input = audio.createBufferSource();
       input.buffer = buffer;
       input.connect(destination);
+      const startAt = performance.now();
+      window.voiceTimes.inputStart = startAt;
+      window.voiceTimes.inputEnd = startAt + buffer.duration * 1000;
       input.start();
     };
   });
@@ -238,10 +247,15 @@ try {
   await speak(page, "Mira, explain the rollout schedule and warehouse capacity dependency in detail.");
   await panel.getByText("Mira is speaking").waitFor({ timeout: 55000 });
   await speak(page, "Stop. I need to correct something.");
+  await page.waitForFunction(() => window.voiceTimes.pausedAt >= window.voiceTimes.inputStart, undefined, { timeout: 5000 });
+  const onsetToPause = await page.evaluate(() => Math.round(window.voiceTimes.pausedAt - window.voiceTimes.inputStart));
+  assert.ok(onsetToPause < 1500, `Browser interruption took ${onsetToPause} ms`);
+  console.log(`Actual synthetic microphone onset to browser pause: ${onsetToPause} ms`);
   await waitFor((rows) => rows.some((row) => row.message_type === "voice_interrupted"));
   console.log(await panel.getByText("Speech detection event to playback stop:", { exact: false }).innerText());
   await panel.getByRole("button", { name: "Stop voice" }).click();
   await panel.getByRole("button", { name: "Start voice" }).waitFor();
+  assert.ok(await page.evaluate(() => window.voiceMicrophones.every((track) => track.readyState === "ended")));
   const summary = await context.request.post(origin + "/api/meetings/summarize", { data: { sessionId: room.session } });
   assert.equal(summary.status(), 200);
   assert.match((await summary.json()).summary, /interrupted turns/);
@@ -275,6 +289,11 @@ try {
     for (const page of context.pages()) {
       const events = await page.evaluate(() => window.voiceEvents ?? []).catch(() => []);
       console.error("Realtime event types:", JSON.stringify(events));
+      const stop = page.getByRole("button", { name: "Stop voice" });
+      if (await stop.isVisible().catch(() => false)) {
+        await stop.click({ timeout: 5000 }).catch(() => undefined);
+        await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 7000 }).catch(() => undefined);
+      }
     }
   }
   process.exitCode = 1;
