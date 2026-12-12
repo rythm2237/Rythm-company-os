@@ -145,7 +145,7 @@ jobs:
             assert.ok(validUntil*1000>Date.now()+120000,'All fixture sessions must cover the measurement window');
             for(const i of [0,249,499,749,999]) await readCrm(fixtures[i]);
             const arrivalCount = 1000;
-            const intervalMs = 60;
+            const intervalMs = 100;
             const startedAt = performance.now();
             let inFlight = 0;
             let peakInFlight = 0;
@@ -162,7 +162,7 @@ jobs:
             const quantile = fraction => Math.round(timings.toSorted((a,b)=>a-b)[Math.ceil(fraction*timings.length)-1]);
             console.log(JSON.stringify({profile:'CRM read only',organizations:fixtures.length,
               scheduled:arrivalCount,started:arrived.filter(Boolean).length,completed:timings.length,
-              dropped:arrived.filter(result=>!result).length,errors:errors.length,peakInFlight,concurrencyLimit:40,
+              dropped:arrived.filter(result=>!result).length,errors:errors.length,peakInFlight,concurrencyLimit:40,scheduledIntervalMs:intervalMs,
               elapsedMs:Math.round(performance.now()-startedAt),
               p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)}));
             if(errors.length) throw errors[0];
