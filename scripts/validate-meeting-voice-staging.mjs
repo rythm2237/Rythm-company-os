@@ -22,7 +22,7 @@ const evidenceDir = mkdtempSync(join(tmpdir(), "rythm-voice-"));
 const evidenceFile = join(evidenceDir, "source-observation");
 
 function check(result, label) {
-  if (result.error) throw new Error(`${label}: ${result.error.code ?? "request failed"}`);
+  if (result.error) throw new Error(`${label}: ${result.error.code ?? "request failed"}${result.error.code === "42501" ? " " + result.error.message : ""}`);
   return result.data;
 }
 
@@ -31,8 +31,8 @@ async function tenant() {
   const slug = `voice-retro-${org}`;
   const email = `${slug}@example.invalid`;
   const password = randomBytes(24).toString("base64url");
-  const { user } = check(await admin.auth.admin.createUser({ email, password, email_confirm: true }), "create synthetic identity");
-  cleanup.push({ org, slug, userId: user.id });
+  const { user } = check(await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { fixture: "meeting-voice" } }), "create synthetic identity");
+  cleanup.push({ org, userId: user.id });
   check(await admin.from("organizations").insert({ id: org, name: slug, slug, owner_user_id: user.id, status: "draft" }), "create synthetic organization");
   check(await admin.from("organization_members").upsert({ organization_id: org, user_id: user.id, role: "owner", membership_status: "active" }), "create synthetic membership");
   check(await admin.from("organization_entitlements").insert({
@@ -72,21 +72,19 @@ async function createMeeting(owner, projectId) {
     { agent_code: "V-003", name: "Robin", role_title: "Finance Lead", purpose: "Speak only about budget or invoice evidence. Pass when there is no relevant finance input." },
   ].map((agent) => ({ ...agent, id: randomUUID(), organization_id: owner.org, enabled: true }));
   check(await admin.from("agents").insert(roster), "create synthetic Rythm agent roster");
-  check(await owner.client.from("meetings").insert({
+  check(await admin.from("meetings").insert({
     id: meeting, organization_id: owner.org, project_id: projectId, title: "Synthetic voice rollout retrospective",
-    purpose: "Review the rollout schedule, dependencies and unresolved questions.", status: "draft",
+    purpose: "Review the rollout schedule, dependencies and unresolved questions.", status: "running", started_at: new Date().toISOString(),
     agenda: ["Confirm rollout date", "Review delivery dependency"], human_join_allowed: true, created_by_user_id: owner.userId,
   }), "create synthetic meeting");
-  check(await owner.client.from("meeting_agent_sessions").insert({
+  check(await admin.from("meeting_agent_sessions").insert({
     id: session, organization_id: owner.org, meeting_id: meeting, project_id: projectId,
     decision_question: "What is the rollout date and which dependency should the team review?", budget_cap_usd: 2,
   }), "create synthetic meeting session");
-  check(await owner.client.from("meeting_agent_participants").insert(roster.map((agent, index) => ({
+  check(await admin.from("meeting_agent_participants").insert(roster.map((agent, index) => ({
     organization_id: owner.org, session_id: session, agent_id: agent.id, seat_order: index + 1,
     session_role: index === 0 ? "synthesizer" : "advisor", explicitly_authorized_by_ceo: true,
   }))), "authorize synthetic agents");
-  check(await owner.client.from("meetings").update({ status: "running", started_at: new Date().toISOString() })
-    .eq("id", meeting).eq("organization_id", owner.org), "start synthetic meeting as chair");
   return { meeting, session };
 }
 
@@ -254,12 +252,13 @@ try {
   await browser?.close();
   server?.kill();
   rmSync(evidenceDir, { recursive: true, force: true });
-  for (const { org, slug, userId } of cleanup.reverse()) {
-    const gone = await admin.from("organizations").delete().eq("id", org).eq("slug", slug);
-    const removed = await admin.auth.admin.deleteUser(userId);
-    if (removed.error) await admin.auth.admin.updateUserById(userId, { ban_duration: "876000h" });
-    if (gone.error || removed.error) {
-      console.error(`Synthetic fixture cleanup requires follow-up (organization: ${gone.error?.code ?? "removed"}, identity: ${removed.error?.code ?? "removed"}).`);
+  // Project creation writes durable CRM audit records. Quarantine synthetic identities and retain audit parents.
+  for (const { org, userId } of cleanup.reverse()) {
+    const entitlement = await admin.from("organization_entitlements").update({ status: "cancelled" })
+      .eq("organization_id", org).eq("plan_code", "voice_synthetic");
+    const account = await admin.auth.admin.updateUserById(userId, { ban_duration: "876000h" });
+    if (entitlement.error || account.error) {
+      console.error("Synthetic fixture quarantine requires follow-up.");
       process.exitCode = 1;
     }
   }

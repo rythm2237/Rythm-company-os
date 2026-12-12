@@ -1,3 +1,4 @@
+import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
@@ -41,7 +42,14 @@ export async function POST(request:Request){
   const summaryLanguage=requestedLanguage||session.language||"English";
   const {data:meeting}=await supabase.from("meetings").select("id,title,purpose,agenda,project_id").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
   if(!meeting || (meeting.project_id ?? null) !== (session.project_id ?? null)) return fail("Linked meeting not found.",404);
-  const {data:rows}=await supabase.from("meeting_agent_messages").select("turn_index,round_no,message_type,speaker_type,content,agents(agent_code,display_name,name)").eq("session_id",sessionId).eq("meeting_id",meeting.id).eq("organization_id",organizationId).neq("message_type","system").order("turn_index");
+  const voiceSummary = Boolean(session.project_id && voicePilotEnabled(organizationId,user.id));
+  const selectMessages = () => supabase.from("meeting_agent_messages")
+    .select("turn_index,round_no,message_type,speaker_type,content,agents(agent_code,display_name,name)")
+    .eq("session_id",sessionId).eq("meeting_id",meeting.id).eq("organization_id",organizationId)
+    .neq("message_type","system").order("turn_index");
+  const voiceRows = voiceSummary ? await selectMessages().not("voice_event_id","is",null) : null;
+  if (voiceRows?.error) return fail("The scoped voice transcript is temporarily unavailable.",503);
+  const rows = voiceRows?.data?.length ? voiceRows.data : (await selectMessages()).data;
   if(!rows?.length) return fail("There is not enough meeting content to summarize yet.",409);
 
   const transcript=(rows as any[]).map(row=>{
@@ -68,9 +76,7 @@ export async function POST(request:Request){
       telemetryPolicy:"required",
     });
     const interruptedTurns = rows.filter((row) => row.message_type === "voice_interrupted").map((row) => row.turn_index);
-    const interruptionRecord = interruptedTurns.length ? `[Voice transcript · interrupted turns: ${interruptedTurns.join(", ")}]
-
-` : "";
+    const interruptionRecord = interruptedTurns.length ? `[Voice transcript · interrupted turns: ${interruptedTurns.join(", ")}]\n\n` : "";
     const summary=gateway.outputText.trim() ? interruptionRecord + gateway.outputText.slice(0,10000) : "";
     if(!summary) return fail("The summary model returned no displayable text. Retry is safe.",502);
 
