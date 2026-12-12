@@ -1,6 +1,10 @@
 # W24 staging capacity validation
 
-Status: open. The protected hosted Preview, authenticated read path, and synthetic provider have been verified. The hosted mixed workload and capacity verdict remain pending.
+Status: **Closed with limitations**, per owner decision on 2026-12-12. This is a scoped QA closeout. A full capacity PASS and production readiness remain unverified.
+
+The hosted CRM checks passed at 10 and 100 organizations, and the 10-organization CRM plus synthetic-model smoke passed. At 1,000 organizations, every delivered CRM request completed at both tested rates. Runner-side drops failed the zero-drop criterion. Hosted queue behavior under mixed load, sustained throughput, and production capacity remain unverified. Local SQL queue checks passed for both function versions.
+
+The 600/minute run was still active at closeout and is optional reference evidence. It can finish and clean up its synthetic fixtures through the existing workflow.
 
 ## Verified evidence
 
