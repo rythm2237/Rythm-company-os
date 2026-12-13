@@ -1,3 +1,5 @@
+import { voicePilotEnabled } from "@/lib/meetings/voice-config";
+import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
 import { getRuntimeConfig } from "@/lib/runtime-config";
@@ -33,13 +35,21 @@ export async function POST(request:Request){
   }
   catch{return fail("A JSON body with sessionId is required.",400);}
   if(!sessionId) return fail("sessionId is required.",400);
+  if (await voiceOwnsMeetingFloor(organizationId,user.id,sessionId)) return fail("Stop voice before using this text meeting control.",409);
 
-  const {data:session}=await supabase.from("meeting_agent_sessions").select("id,meeting_id,decision_question,language,status,total_input_tokens,total_output_tokens,estimated_cost_usd,budget_cap_usd").eq("id",sessionId).eq("organization_id",organizationId).maybeSingle();
+  const {data:session}=await supabase.from("meeting_agent_sessions").select("id,meeting_id,project_id,decision_question,language,status,total_input_tokens,total_output_tokens,estimated_cost_usd,budget_cap_usd").eq("id",sessionId).eq("organization_id",organizationId).maybeSingle();
   if(!session) return fail("Meeting session not found.",404);
   const summaryLanguage=requestedLanguage||session.language||"English";
-  const {data:meeting}=await supabase.from("meetings").select("id,title,purpose,agenda").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
-  if(!meeting) return fail("Linked meeting not found.",404);
-  const {data:rows}=await supabase.from("meeting_agent_messages").select("turn_index,round_no,message_type,speaker_type,content,agents(agent_code,display_name,name)").eq("session_id",sessionId).eq("organization_id",organizationId).neq("message_type","system").order("turn_index");
+  const {data:meeting}=await supabase.from("meetings").select("id,title,purpose,agenda,project_id").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
+  if(!meeting || (meeting.project_id ?? null) !== (session.project_id ?? null)) return fail("Linked meeting not found.",404);
+  const voiceSummary = Boolean(session.project_id && voicePilotEnabled(organizationId,user.id));
+  const selectMessages = () => supabase.from("meeting_agent_messages")
+    .select("turn_index,round_no,message_type,speaker_type,content,agents(agent_code,display_name,name)")
+    .eq("session_id",sessionId).eq("meeting_id",meeting.id).eq("organization_id",organizationId)
+    .neq("message_type","system").order("turn_index");
+  const voiceRows = voiceSummary ? await selectMessages().not("voice_event_id","is",null) : null;
+  if (voiceRows?.error) return fail("The scoped voice transcript is temporarily unavailable.",503);
+  const rows = voiceRows?.data?.length ? voiceRows.data : (await selectMessages()).data;
   if(!rows?.length) return fail("There is not enough meeting content to summarize yet.",409);
 
   const transcript=(rows as any[]).map(row=>{
@@ -52,9 +62,9 @@ export async function POST(request:Request){
     const gateway=await executeAiRequest({
       organizationId,
       actor:{type:"user",userId:user.id},
-      context:{meetingId:meeting.id,meetingSessionId:sessionId},
+      context:{meetingId:meeting.id,meetingSessionId:sessionId,projectId:session.project_id},
       feature:"boardroom.summary",
-      systemInstructions:`You are the RYTHM meeting secretary. Summarize the governed meeting in ${summaryLanguage}. Be concise but decision-useful. Do not invent evidence. Use exactly these headings, translated naturally into the requested summary language: Executive summary; Key points; Consensus; Material disagreements; Risks; Decision-ready options; Recommended next step. Clearly distinguish consensus from unresolved issues. Human CEO remains final authority. This is a summary, never a decision or execution authorization.`,
+      systemInstructions:`You are the RYTHM meeting secretary. Summarize the governed meeting in ${summaryLanguage}. Be concise but decision-useful. Do not invent evidence. Use exactly these headings, translated naturally into the requested summary language: Executive summary; Key points; Consensus; Material disagreements; Risks; Decision-ready options; Recommended next step. Clearly distinguish consensus from unresolved issues, assumptions, and proposals. For voice_interrupted markers, report the interruption without inferring any unheard speech. Human CEO remains final authority. This is a summary, never a decision or execution authorization.`,
       prompt:`Meeting: ${meeting.title}\nPurpose: ${meeting.purpose}\nDecision question: ${session.decision_question}\nOriginal meeting language: ${session.language}\nRequested summary language: ${summaryLanguage}\nAgenda: ${Array.isArray(meeting.agenda)?meeting.agenda.map(String).join(" | "):""}\n\nTranscript:\n${transcript}`,
       conversationLanguage:summaryLanguage,
       mode:"task",
@@ -65,7 +75,9 @@ export async function POST(request:Request){
       legacyFallback:{provider:"openai",model:config.dryRunModel,reason:"compatibility"},
       telemetryPolicy:"required",
     });
-    const summary=gateway.outputText.slice(0,10000);
+    const interruptedTurns = rows.filter((row) => row.message_type === "voice_interrupted").map((row) => row.turn_index);
+    const interruptionRecord = interruptedTurns.length ? `[Voice transcript · interrupted turns: ${interruptedTurns.join(", ")}]\n\n` : "";
+    const summary=gateway.outputText.trim() ? interruptionRecord + gateway.outputText.slice(0,10000) : "";
     if(!summary) return fail("The summary model returned no displayable text. Retry is safe.",502);
 
     const inputTokens=Number(gateway.usage?.inputTokens??0);
@@ -73,12 +85,14 @@ export async function POST(request:Request){
     const summaryCostUsd=gateway.actualCostUsd??estimateCost(inputTokens,outputTokens,config.inputCostPerMillionUsd,config.outputCostPerMillionUsd);
     const sessionEstimatedCostUsd=Number(session.estimated_cost_usd??0)+summaryCostUsd;
     if(sessionEstimatedCostUsd>Number(session.budget_cap_usd??0)) return fail("Meeting summary would exceed the configured meeting AI budget cap.",409);
-    await supabase.from("meeting_agent_sessions").update({
+    const { error: saveError } = await supabase.from("meeting_agent_sessions").update({
       total_input_tokens:Number(session.total_input_tokens??0)+inputTokens,
       total_output_tokens:Number(session.total_output_tokens??0)+outputTokens,
       estimated_cost_usd:sessionEstimatedCostUsd,
+      ...(voiceRows?.data?.length ? { voice_summary: { text: summary, language: summaryLanguage, throughTurn: rows.at(-1)?.turn_index } } : {}),
       updated_at:new Date().toISOString(),
     }).eq("id",sessionId).eq("organization_id",organizationId);
+    if (saveError && voiceRows?.data?.length) return fail("The scoped voice summary could not be saved.",503);
     await supabase.from("audit_events").insert({organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.summary_generated",object_type:"meeting",object_id:meeting.id,risk_level:"low",payload:{session_id:sessionId,summary_language:summaryLanguage,correlation_id:gateway.correlationId,routing_mode:gateway.routingMode,selected_tier:gateway.routingDecision.selectedTier,provider:gateway.routingDecision.selectedProvider,model:gateway.routingDecision.selectedModel,input_tokens:inputTokens,output_tokens:outputTokens,estimated_cost_usd:summaryCostUsd,session_estimated_cost_usd:sessionEstimatedCostUsd,budget_cap_usd:Number(session.budget_cap_usd??0),external_actions:false}});
 
     return NextResponse.json({ok:true,summary,language:summaryLanguage,meetingLanguage:session.language,status:session.status,model:gateway.routingDecision.selectedModel,inputTokens,outputTokens,summaryCostUsd,sessionEstimatedCostUsd});

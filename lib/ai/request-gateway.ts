@@ -243,6 +243,7 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
       attachmentFailurePolicy: request.attachmentFailurePolicy,
       mode: request.mode,
       maxOutputTokens: request.maxOutputTokens,
+      responseSchema: request.responseSchema,
       timeoutMs: request.timeoutMs,
       agentPolicy: request.agentPolicy,
       tenantPolicy: request.tenantPolicy,

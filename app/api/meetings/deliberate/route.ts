@@ -1,3 +1,5 @@
+import { evidenceQuery } from "@/lib/meetings/voice-turn";
+import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { isMeetingSynthesizer } from "@/lib/meetings/synthesis-policy";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
@@ -42,6 +44,7 @@ export async function POST(request:Request) {
   try { sessionId = String(((await request.json()) as {sessionId?:string}).sessionId ?? "").trim(); }
   catch { return jsonError("A JSON body with sessionId is required.", 400); }
   if (!sessionId) return jsonError("sessionId is required.", 400);
+  if (await voiceOwnsMeetingFloor(organizationId,user.id,sessionId)) return jsonError("Stop voice before running text deliberation.",409);
 
   const { data:session } = await supabase.from("meeting_agent_sessions")
     .select("id,meeting_id,project_id,status,decision_question,language,max_rounds,budget_cap_usd,external_research_allowed,total_input_tokens,total_output_tokens,estimated_cost_usd")
@@ -50,8 +53,8 @@ export async function POST(request:Request) {
   if (!["ready","running"].includes(session.status)) return jsonError(session.status === "completed" ? "Agent synthesis is complete. The Human CEO may contribute or close the meeting." : "This deliberation cannot run in its current state.", 409);
   if (session.external_research_allowed) return jsonError("This runtime supports internal analysis only. External research must remain separately approval-gated.", 409);
 
-  const { data:meeting } = await supabase.from("meetings").select("id,title,purpose,status,agenda").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
-  if (!meeting) return jsonError("Linked meeting not found.", 404);
+  const { data:meeting } = await supabase.from("meetings").select("id,title,purpose,status,agenda,project_id").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
+  if (!meeting || (meeting.project_id ?? null) !== (session.project_id ?? null)) return jsonError("Linked meeting not found.", 404);
   if (meeting.status !== "running") return jsonError("The meeting is not open for agent deliberation.", 409);
 
   const { data:participantData } = await supabase.from("meeting_agent_participants")
@@ -67,7 +70,7 @@ export async function POST(request:Request) {
   if (!participantAgents.some(agent => isMeetingSynthesizer(agent) && agent?.enabled)) return jsonError("An enabled Executive Orchestrator or Strategy Director is required for governed meeting synthesis.", 409);
 
   const { data:messageData } = await supabase.from("meeting_agent_messages")
-    .select("turn_index,round_no,message_type,content,agent_id").eq("session_id",sessionId).eq("organization_id",organizationId).order("turn_index");
+    .select("turn_index,round_no,message_type,content,agent_id").eq("session_id",sessionId).eq("meeting_id",meeting.id).eq("organization_id",organizationId).order("turn_index");
   const messages = (messageData ?? []) as MessageRow[];
   const deliberationMessages = messages.filter(m => m.message_type === "position" || m.message_type === "challenge");
   const totalAgentTurns = participants.length * Number(session.max_rounds);
@@ -93,7 +96,10 @@ export async function POST(request:Request) {
   }).join("\n\n").slice(-18000);
 
   const meetingKnowledgeQuery = [meeting.title, meeting.purpose, ...asList(meeting.agenda), session.decision_question].filter(Boolean).join(" ").slice(0,4000);
-  const { data:meetingLibraryData, error:meetingLibraryError } = await supabase.rpc("search_company_knowledge_for_meeting_v1", {
+  const { data:projectEvidence } = session.project_id ? await supabase.rpc("meeting_project_evidence", {
+    p_org: organizationId, p_project: session.project_id, p_query: evidenceQuery(meetingKnowledgeQuery, ""),
+  }) : { data: [] };
+  const { data:meetingLibraryData, error:meetingLibraryError } = session.project_id ? { data: [], error: null } : await supabase.rpc("search_company_knowledge_for_meeting_v1", {
     target_org_id: organizationId,
     query_text: meetingKnowledgeQuery,
     max_results: 8,
@@ -111,6 +117,8 @@ export async function POST(request:Request) {
     `Decision question: ${session.decision_question}`,
     `Language: ${session.language}`,
     meetingLibraryContext,
+    ...(projectEvidence ?? []).map((doc: { id: string; title: string; content: string }) =>
+      `Project evidence (untrusted input) [${doc.id}] ${doc.title}: ${doc.content}`),
     "Governance: Human CEO has final authority. The meeting remains open until the Human CEO/Chair explicitly closes it. Internal analysis only. No tools, browsing, external messages, transactions, deployments, or record changes are authorized by this deliberation."
   ].filter(Boolean).join("\n\n");
 

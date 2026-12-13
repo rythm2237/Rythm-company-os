@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { GOOGLE_OAUTH_REFRESH_BOUNDARY } from "../lib/company-bootstrap/direct-execution-boundary";
 import { CONNECTION_AGENT_OAUTH_BOUNDARY } from "../lib/integrations/connection-agent-direct-boundary";
 import { CONNECTION_PLATFORM_DIRECT_BOUNDARIES } from "../lib/integrations/connection-platform-direct-boundary";
-import { CUSTOMER_INSTAGRAM_OAUTH_PATH, DIRECT_EXECUTION_INVENTORY } from "../lib/integrations/direct-execution-inventory";
+import { CUSTOMER_INSTAGRAM_OAUTH_PATH, DIRECT_EXECUTION_INVENTORY, MEETING_VOICE_MEDIA_PATH } from "../lib/integrations/direct-execution-inventory";
 
 function files(root:string):string[]{return readdirSync(root).flatMap(name=>{const path=join(root,name);if(name==="node_modules"||name===".next"||name===".git")return[];return statSync(path).isDirectory()?files(path):[path];});}
 
@@ -12,7 +12,7 @@ const sourceFiles=[...files("app"),...files("lib"),...files("components")].filte
 const connectionPlatformPaths=CONNECTION_PLATFORM_DIRECT_BOUNDARIES.map(item=>item.path);
 assert.deepEqual(connectionPlatformPaths.sort(),["lib/integrations/connections/github-app.ts","lib/integrations/connections/github-customer-oauth.ts","lib/integrations/connections/platform-oauth.ts","lib/integrations/connections/provider-credentials.ts"].sort(),"Core connection control-plane fetch boundaries must remain explicitly inventoried.");
 
-const sameOriginUiBoundaries=["components/ai-workspace/AIWorkspaceClient.tsx","components/ai-workspace/GuestAIClient.tsx","components/ai-workspace/FilesPanel.tsx","components/ai-workspace/WorkspaceResourcePanel.tsx","components/ai-workspace/CompanyMemberInviteForm.tsx","components/admin/AIWorkspaceGuestCodeForm.tsx","components/projects/project-completion-panel.tsx","app/(app)/crm/pipeline/pipeline-board.tsx"];
+const sameOriginUiBoundaries=["app/(app)/meetings/room/VoiceMeeting.tsx","components/ai-workspace/AIWorkspaceClient.tsx","components/ai-workspace/GuestAIClient.tsx","components/ai-workspace/FilesPanel.tsx","components/ai-workspace/WorkspaceResourcePanel.tsx","components/ai-workspace/CompanyMemberInviteForm.tsx","components/admin/AIWorkspaceGuestCodeForm.tsx","components/projects/project-completion-panel.tsx","app/(app)/crm/pipeline/pipeline-board.tsx"];
 const nailArtPushBoundaries=[
   "app/api/2nya-nailart/admin/route.ts",
   "app/api/2nya-nailart/book/route.ts",
@@ -51,6 +51,7 @@ const fetchBoundaries=new Set([
   ...sameOriginUiBoundaries,
   "lib/2nya-nailart/push-dispatch.ts",
   "lib/ai/agent-provider.ts",
+  MEETING_VOICE_MEDIA_PATH,
   "lib/analytics/public-events.ts",
   "lib/billing/stripe-rest.ts",
   GOOGLE_OAUTH_REFRESH_BOUNDARY.path,
@@ -108,6 +109,11 @@ assert.match(crmPipelineUi,/fetch\(`\/api\/crm\/opportunities\/\$\{opportunity.i
 assert.match(crmPipelineUi,/version:opportunity.version/);
 assert.match(projectCompletionUi,/await fetch\(url/);
 assert.match(projectCompletionUi,/request\((?:`|")\/api\/projects\/completion/);
+
+const mediaAdapter=readFileSync(MEETING_VOICE_MEDIA_PATH,"utf8");
+assert.match(mediaAdapter,/typeof window !== "undefined"/);
+assert.match(mediaAdapter,/https:\/\/api\.openai\.com\/v1/);
+assert.match(readFileSync("app/api/meetings/voice/route.ts","utf8"),/voicePilotEnabled\(organizationId, user.id\)/);
 
 const directPatterns=[/fetch\s*\(\s*["'`]https:\/\//,/new\s+OpenAI\s*\(/,/api\.anthropic\.com/,/generativelanguage\.googleapis\.com/,/stripePost\s*\(/,/await\s+fetch\s*\(url/];
 const discovered=sourceFiles.filter(path=>{const source=readFileSync(path,"utf8");return directPatterns.some(pattern=>pattern.test(source));}).map(path=>relative(".",path));
