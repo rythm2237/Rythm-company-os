@@ -8,7 +8,7 @@ Templates / Pricing → product signup → company reservation → Activation �
 
 Personal AI plan prices remain indicative. Their public CTA goes to Contact about availability, including for users without a company. No paid personal AI allowance is promised or granted by the company invoice confirmation. Existing personal trials and credit accounting remain unchanged.
 
-## Authorized operator procedure (W16 branch)
+## Authorized operator procedure (W16)
 
 The billing console is at `/admin/customers/{organizationId}`. Use an enabled platform administrator account. Keep signed documents, bank statements and invoice records in their approved external systems. Enter opaque evidence references only.
 
@@ -32,6 +32,16 @@ Expiry uses the existing entitlement validity window. Cancellation is effective 
 
 ## Validation limits
 
-`npm run test:commercial-payment` applies the existing billing and W16 migrations to isolated embedded PostgreSQL and exercises the synthetic lifecycle, audit rollback, replay, role limits and tenant reads. It also renders the billing UI with synthetic sessions and delivers the same signed synthetic Stripe event twice to the disabled endpoint. This coverage uses synthetic data and does not contact a payment provider. A hosted staging walkthrough and Finance sign-off remain release checks.
+`npm run test:commercial-payment` applies the existing billing and W16 migrations to isolated embedded PostgreSQL and exercises the synthetic lifecycle, audit rollback, replay, role limits and tenant reads. It also renders the billing UI with synthetic sessions and delivers the same signed synthetic Stripe event twice to the disabled endpoint. This coverage uses synthetic data and does not contact a payment provider.
+
+### W16 technical closeout
+
+[PR #470](https://github.com/rythm2237/Rythm-company-os/pull/470) records W16's original hosted Staging walkthrough and fixture rollback, the disposable Supabase Auth and browser checks, its merge, and the original Production release. On 13 December 2026, refreshed evidence confirmed:
+
+- Main `80e4491cb1198108ddca3a00a9dee4bc6d1f7a4c` and the live Production revision `9e2a9d315c897211dfcf03ad8dfb9498fa3eec2e` have identical assisted billing, checkout and payment-test files in the scoped source comparison. The Production migration ledger contains `20261123120000_w16_assisted_b2b`.
+- A read-only Production catalog check confirmed the order table has RLS, all five billing tables have `billing_owner_read`, anonymous and service roles have no assisted RPC execute grant, and the old direct payment RPC is unavailable to authenticated callers. The assisted RPC checks platform authority at runtime, as exercised by the synthetic regression.
+- `npm run test:commercial-payment`, `npm run test:commercial-funnel` and `npm run typecheck` passed again on current main. The public Production GET smoke passed for templates, pricing, signup and authenticated setup redirection. The [disposable Staging run](https://github.com/rythm2237/Rythm-company-os/actions/runs/49137150994/job/151153441641) passed the W16 invoice, settlement, cancellation and full-refund replay on Supabase with synthetic data. Shared hosted Staging still lacks the W16 migration.
+
+Technical acceptance is closed. Review of external VAT, contracts, invoices and credit notes remains in the [final human approvals register](../compliance/FINAL_HUMAN_APPROVALS_FA.md). W18 and W35 still govern real-customer activation.
 
 Before release, rolling back is a branch revert and disposal of the test database. After a separately approved release, pause billing operations before restoring a compatible app revision. Preserve financial and audit records and review any corrective migration. The prior UI calls the retired payment RPC and cannot record payments while its grant is revoked.
