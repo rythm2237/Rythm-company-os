@@ -1,0 +1,50 @@
+{
+  "mode": "synthetic",
+  "onboardingStartedAtMs": 0,
+  "workflows": [
+    {
+      "workflow": "brief-to-project",
+      "baseline": {"startedAtMs": 0, "finishedAtMs": 3600000, "accepted": true, "handsOnMinutes": 45, "qualityChecksPassed": 4},
+      "assisted": {"startedAtMs": 300000, "finishedAtMs": 1500000, "accepted": true, "handsOnMinutes": 15, "qualityChecksPassed": 4},
+      "monthlyRuns": 8
+    },
+    {
+      "workflow": "review-to-approved-action",
+      "baseline": {"startedAtMs": 0, "finishedAtMs": 4200000, "accepted": true, "handsOnMinutes": 40, "qualityChecksPassed": 4},
+      "assisted": {"startedAtMs": 1800000, "finishedAtMs": 3600000, "accepted": true, "handsOnMinutes": 20, "qualityChecksPassed": 4},
+      "monthlyRuns": 12
+    },
+    {
+      "workflow": "campaign-report",
+      "baseline": {"startedAtMs": 0, "finishedAtMs": 6000000, "accepted": true, "handsOnMinutes": 70, "qualityChecksPassed": 4},
+      "assisted": {"startedAtMs": 3900000, "finishedAtMs": 6600000, "accepted": true, "handsOnMinutes": 25, "qualityChecksPassed": 4},
+      "monthlyRuns": 4
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "low", "agencyHourlyCostEur": 25, "buyerAiUsageEur": 15, "otherBuyerCostsEur": 0,
+      "aiRevenueEur": 0, "providerAiCostEur": 0, "hostingEur": 15, "supportMinutes": 30,
+      "onboardingMinutes": 60, "onboardingMonths": 6, "operatorHourlyCostEur": 35, "paymentAndOtherVariableFeesEur": 5
+    },
+    {
+      "name": "base", "agencyHourlyCostEur": 40, "buyerAiUsageEur": 40, "otherBuyerCostsEur": 15,
+      "aiRevenueEur": 40, "providerAiCostEur": 40, "hostingEur": 30, "supportMinutes": 90,
+      "onboardingMinutes": 120, "onboardingMonths": 3, "operatorHourlyCostEur": 40, "paymentAndOtherVariableFeesEur": 8
+    },
+    {
+      "name": "stress", "agencyHourlyCostEur": 30, "buyerAiUsageEur": 80, "otherBuyerCostsEur": 45,
+      "aiRevenueEur": 80, "providerAiCostEur": 100, "hostingEur": 60, "supportMinutes": 210,
+      "onboardingMinutes": 240, "onboardingMonths": 2, "operatorHourlyCostEur": 50, "paymentAndOtherVariableFeesEur": 15
+    }
+  ],
+  "pricingExercise": {
+    "decisionRole": "budget-owner",
+    "maximumMonthlyTotalEur": 275,
+    "responses": [
+      {"aiBudgetEur": 40, "initialResponse": "unsure", "nextStep": "needs-approval", "primaryObjection": "usage-uncertainty"},
+      {"aiBudgetEur": 15, "initialResponse": "yes", "nextStep": "would-request-quote", "primaryObjection": "none"},
+      {"aiBudgetEur": 80, "initialResponse": "no", "nextStep": "none", "primaryObjection": "budget"}
+    ]
+  }
+}
