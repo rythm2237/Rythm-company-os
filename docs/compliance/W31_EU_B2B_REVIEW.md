@@ -42,6 +42,8 @@ For every enabled service confirm the contracting entity, role per data flow, ac
 
 ## Sign-off checklist
 
+Human decisions from this and earlier work packages are tracked in the [consolidated release approvals register](FINAL_HUMAN_APPROVALS_FA.md).
+
 | Decision owner | Required review and evidence | Status |
 | --- | --- | --- |
 | Qualified EU privacy counsel, W35 | Approve roles, written instructions and Art. 28 terms, TOMs, breach and audit assistance, signed vendor terms, change notices and objections, GDPR Chapter V route and transfer assessment as applicable. Resolve open destinations and provider/backup deletion. Approve retention and erasure exceptions, clocks, restore reconciliation and rights-response deadlines. | BLOCKED, signed review absent |

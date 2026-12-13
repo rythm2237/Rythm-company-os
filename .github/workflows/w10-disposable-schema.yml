@@ -13,6 +13,7 @@ on:
       - 'scripts/validate-w20-real-journey.mjs'
       - 'scripts/w21-*.sql'
       - 'scripts/fixtures/w21-real-fks-local.sql'
+      - 'scripts/fixtures/w31-assisted-billing-staging.sql'
 permissions:
   contents: read
 jobs:
@@ -188,6 +189,11 @@ jobs:
             end if;
           end $$;
           SQL
+      - name: W31 assisted invoice, cancellation and refund on disposable Staging schema
+        if: ${{ github.head_ref == 'docs/w31-eu-b2b-review' }}
+        run: |
+          psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+            -v ON_ERROR_STOP=1 -f scripts/fixtures/w31-assisted-billing-staging.sql
       - name: W13 real queue claim and idempotency (disposable local PostgreSQL only)
         if: ${{ github.head_ref == 'pilot/w13-dispatch-resilience' }}
         run: |
