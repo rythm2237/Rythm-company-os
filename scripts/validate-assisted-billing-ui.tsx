@@ -76,6 +76,9 @@ async function main() {
     const paidPage = renderToStaticMarkup(await Billing());
     assert.match(paidPage, /Confirmed paid/);
     assert.match(paidPage, /Cancel at period end/);
+    assert.match(paidPage, /Invoices are issued outside RYTHM/);
+    assert.match(paidPage, /through the paid period/);
+    assert.match(paidPage, /href="\/contact\?topic=activation"/);
     const order = { id: "order", quote_reference: "QUOTE", state: "signed", invoice_reference: null,
       net_amount: 249, vat_amount: null, currency: "EUR", period_start: date(-1),
       period_end: date(1), due_at: null, agent_limit: null };
