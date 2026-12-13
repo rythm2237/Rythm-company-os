@@ -53,6 +53,7 @@ jobs:
       - run: npm run test:integration-availability
       - run: npm run test:commercial-funnel
       - run: npm run test:commercial-payment
+      - run: node --import tsx scripts/validate-w31-contract-pages.tsx
       - run: npm run test:boardroom
       - run: npm run test:interactions
       - run: npm run typecheck

@@ -9,19 +9,19 @@ const subprocessors = [
     provider: "Supabase",
     purpose: "Production database, authentication, tenant-scoped application data, and related backend infrastructure.",
     data: "Account identifiers, authentication data, organization/workspace data, application records, and service metadata as required by the enabled feature.",
-    transfer: "Processing location and transfer safeguards depend on the contracted Supabase service configuration and applicable provider terms.",
+    transfer: "The primary application database is in an EU region. The location of support access and any onward processing depends on the contracted service and configuration.",
   },
   {
     provider: "Vercel",
     purpose: "Web application hosting, deployment, delivery, runtime execution, and platform infrastructure.",
     data: "HTTP/request metadata, application runtime data, deployment logs, and content required to deliver the service.",
-    transfer: "Processing location and transfer safeguards depend on the contracted Vercel service configuration and applicable provider terms.",
+    transfer: "Hosting, delivery and runtime can involve processing outside the EEA. Review the contracted services, runtime regions and log destinations for the applicable deployment.",
   },
   {
     provider: "OpenAI",
     purpose: "AI model inference for features that explicitly invoke an AI model, including governed meeting and agent workflows.",
     data: "Prompts, instructions, relevant workspace context, meeting transcript excerpts, and generated outputs required for the invoked feature.",
-    transfer: "Processing and transfer safeguards are governed by the applicable OpenAI business/service terms and the deployment configuration used by RYTHM.",
+    transfer: "Review the applicable OpenAI contracting entity, endpoint, processing region, retention settings and transfer safeguards before approving a deployment.",
   },
   {
     provider: "Cloudflare",
@@ -36,7 +36,7 @@ export default function SubprocessorsPage() {
     <main>
       <section className="public-page-hero enterprise-hero">
         <div><p className="marketing-kicker">SUBPROCESSOR REGISTER</p><h1>Infrastructure providers that may process customer personal data for RYTHM.</h1></div>
-        <p>Effective 14 August 2026. This register reflects the current Public Beta architecture verified in the RYTHM application and deployment stack. It is updated when a material processor is added, removed, or its role materially changes.</p>
+        <p>This register describes the core services used by RYTHM. Feature-specific services, destination regions and safeguards depend on the customer’s deployment and processing arrangement.</p>
       </section>
 
       <section className="marketing-section enterprise-model">
@@ -59,8 +59,8 @@ export default function SubprocessorsPage() {
           <h2>How subprocessor changes are handled.</h2>
           <ul>
             <li>RYTHM will maintain this page as the current public register for the Public Beta.</li>
-            <li>Where an executed customer agreement or DPA requires advance notice of a new subprocessor, that contractual notice process controls.</li>
-            <li>Customers with a documented objection right should raise a data-protection concern promptly through the Privacy contact so the parties can assess the specific processing risk.</li>
+            <li>Where the customer gives general written authorization, RYTHM gives advance notice of intended additions or replacements and an opportunity to object. See the <Link href="/dpa">DPA</Link> and the applicable agreement for notice details.</li>
+            <li>Customers can raise objections or request deployment-specific information through the Privacy contact below.</li>
           </ul>
         </div>
         <div className="enterprise-capabilities">
@@ -69,7 +69,8 @@ export default function SubprocessorsPage() {
           <ul>
             <li>Provider access depends on the feature invoked and the data required to operate it.</li>
             <li>The public Demo is synthetic and read-only and is not intended for real customer personal data.</li>
-            <li>Customer-authorized integrations may introduce additional processors; those should be reviewed before production activation.</li>
+            <li>Depending on the deployment, outbound email delivery, analytics, backup destinations and additional model providers may require separate review and disclosure. Confirm the role and transfer terms for each enabled service.</li>
+            <li>Customer-authorized integrations may involve separate provider terms and permissions. Review those connections before activation.</li>
           </ul>
         </div>
       </section>

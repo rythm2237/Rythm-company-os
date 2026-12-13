@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireOwnerOrganizationContext, isOrganizationEntitlementActive } from "@/lib/auth/organization-context";
-import { ASSISTED_ACTIVATION_COPY } from "@/lib/commercial/activation-policy";
+import { ASSISTED_ACTIVATION_COPY, commercialContactPath } from "@/lib/commercial/activation-policy";
 
 export const dynamic = "force-dynamic";
 const money = (amount: number, currency: string) => new Intl.NumberFormat("en-IE", { style: "currency", currency }).format(amount);
@@ -32,7 +32,7 @@ export default async function BillingPage() {
       <dt>Current assisted service payment</dt><dd>{payment?.data ? "Confirmed paid" : "No confirmed payment for a current assisted period"}</dd>
       <dt>Subscription base price</dt><dd>{entitlement.data ? `${money(Number(entitlement.data.base_price), entitlement.data.currency)} / ${entitlement.data.billing_interval} + AI usage` : "Commercial confirmation required"}</dd>
     </dl><p>AI usage and provider costs are agreed separately. A company subscription does not include a personal AI plan allowance.</p>
-    <Link className="primary-button" href="/contact?topic=activation">Request invoice or billing help</Link>{!active ? <p><Link href="/activation">View activation steps</Link></p> : null}</section>
+    <p>Invoices are issued outside RYTHM. Contact Billing to request an invoice or cancellation. A confirmed period-end cancellation leaves access available through the paid period.</p><Link className="primary-button" href={commercialContactPath()}>Contact Billing</Link>{!active ? <p><Link href="/activation">View activation steps</Link></p> : null}</section>
     <section className="panel"><h2>Recorded service periods</h2>{subscriptions.data?.length ? <ul>{subscriptions.data.map(record => <li key={record.id}>{record.provider} · recorded status: {record.status} · {record.current_period_start ?? "Start not recorded"} → {record.current_period_end ?? "End not recorded"}{record.cancel_at_period_end ? " · Cancel at period end" : ""}</li>)}</ul> : <p>No subscription record is available. Existing account access does not by itself confirm that an invoice was paid.</p>}</section>
     <section className="panel"><h2>Recorded payments</h2>{payments.data?.length ? <ul>{payments.data.map(record => <li key={record.id}>{record.provider} · recorded status: {record.status} · {money(Number(record.amount), record.currency)} · {record.provider_invoice_id ?? "Reference not recorded"}</li>)}</ul> : <p>No confirmed payment is recorded.</p>}</section>
     <p><Link href="/ai">Return to RYTHM AI</Link></p>
