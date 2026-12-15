@@ -89,8 +89,13 @@ async function startMeeting(formData:FormData){
   if (selectedMode === "voice" && !canStartVoice(organizationId, user.id, meeting, session, entitlement, participantAgents.length)) {
     redirect(`${roomUrl}&error=Voice%20is%20unavailable%20for%20this%20meeting.%20Choose%20text%20or%20review%20the%20readiness%20requirements.`);
   }
-  const {data:started,error}=await supabase.from("meetings").update({status:"running",started_at:now,meeting_mode:selectedMode})
-    .eq("id",meetingId).eq("organization_id",organizationId).in("status",["draft","scheduled"]).select("id").maybeSingle();
+  const isProductionPilot = process.env.VERCEL_ENV === "production" && voicePilotEnabled(organizationId, user.id, sessionId);
+  const { data: started, error } = isProductionPilot
+    ? await supabase.rpc("start_internal_voice_pilot_meeting", {
+      target_org: organizationId, target_meeting: meetingId, target_session: sessionId, target_mode: selectedMode,
+    })
+    : await supabase.from("meetings").update({status:"running",started_at:now,meeting_mode:selectedMode})
+      .eq("id",meetingId).eq("organization_id",organizationId).in("status",["draft","scheduled"]).select("id").maybeSingle();
   if(error||!started)redirect(`/meetings/room?meeting=${meetingId}&session=${sessionId}&error=Meeting%20could%20not%20be%20started.`);
   await supabase.from("audit_events").insert({organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.started",object_type:"meeting",object_id:meetingId,risk_level:"low",payload:{title:meeting.title,multi_agent_session_id:sessionId,human_chair:true,enabled_agents_verified:true,meeting_mode:selectedMode}});
   revalidatePath("/meetings/room");revalidatePath("/meetings");redirect(`/meetings/room?meeting=${meetingId}&session=${sessionId}&message=${encodeURIComponent("Meeting started. Human CEO has chair control.")}`);
