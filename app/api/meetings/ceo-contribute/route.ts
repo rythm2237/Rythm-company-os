@@ -1,3 +1,4 @@
+import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
 
@@ -18,6 +19,7 @@ export async function POST(request:Request){
     content=String(body.content??"").trim();
   }catch{return fail("A JSON body is required.",400);}
   if(!sessionId) return fail("sessionId is required.",400);
+  if (await voiceOwnsMeetingFloor(organizationId,user.id,sessionId)) return fail("Stop voice before using this text meeting control.",409);
   if(content.length<2) return fail("Enter a CEO contribution before sending.",400);
   if(content.length>4000) return fail("CEO contribution must be 4000 characters or fewer.",400);
 

@@ -1,3 +1,4 @@
+import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
 
@@ -15,6 +16,7 @@ export async function POST(request:Request){
   try{sessionId=String(((await request.json()) as {sessionId?:string}).sessionId??"").trim();}
   catch{return fail("A JSON body with sessionId is required.",400);}
   if(!sessionId) return fail("sessionId is required.",400);
+  if (await voiceOwnsMeetingFloor(organizationId,user.id,sessionId)) return fail("Stop voice before using this text meeting control.",409);
 
   const {data:session}=await supabase.from("meeting_agent_sessions").select("id,meeting_id,status,synthesis").eq("id",sessionId).eq("organization_id",organizationId).maybeSingle();
   if(!session) return fail("Meeting session not found.",404);

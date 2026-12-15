@@ -1,3 +1,4 @@
+import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { isMeetingSynthesizer } from "@/lib/meetings/synthesis-policy";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
@@ -42,6 +43,7 @@ export async function POST(request:Request) {
   try { sessionId = String(((await request.json()) as {sessionId?:string}).sessionId ?? "").trim(); }
   catch { return jsonError("A JSON body with sessionId is required.", 400); }
   if (!sessionId) return jsonError("sessionId is required.", 400);
+  if (await voiceOwnsMeetingFloor(organizationId,user.id,sessionId)) return jsonError("Stop voice before running text deliberation.",409);
 
   const { data:session } = await supabase.from("meeting_agent_sessions")
     .select("id,meeting_id,project_id,status,decision_question,language,max_rounds,budget_cap_usd,external_research_allowed,total_input_tokens,total_output_tokens,estimated_cost_usd")

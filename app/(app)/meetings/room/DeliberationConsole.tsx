@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useRouter } from "next/navigation";
 import { AgentPortrait } from "@/app/components/agent-portrait";
 import styles from "./boardroom-immersive.module.css";
+import type { MeetingFinding } from "@/lib/meetings/discovery";
+import VoiceMeeting from "./VoiceMeeting";
 import PresentationScreen from "./PresentationScreen";
 import { assignSeats, SEATS } from "./presentation-layout";
 
@@ -17,6 +19,10 @@ type Participant = { id: string; agentCode: string; name: string; roleTitle: str
 type LegalReview = { id?: string; status?: string; outcome?: string | null; executive_note?: string | null; risk_summary?: string | null; conditions?: unknown; jurisdictions?: unknown; licensed_counsel_required?: boolean; estimated_cost_usd?: number; error_message?: string | null };
 type Props = {
   sessionId: string;
+  voiceEnabled?: boolean;
+  discoveryEnabled?: boolean;
+  discovery?: MeetingFinding[] | null;
+  initialVoiceSummary?: string;
   meetingStatus: string;
   initialStatus: string;
   initialMessages: TranscriptMessage[];
@@ -70,7 +76,7 @@ async function postMeetingTurn(sessionId: string) {
 
 export default function DeliberationConsole({
   sessionId, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
-  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName,
+  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, initialVoiceSummary, discoveryEnabled, discovery,
 }: Props) {
   const router = useRouter();
   const pauseRef = useRef(false);
@@ -78,6 +84,7 @@ export default function DeliberationConsole({
   const [meetingState, setMeetingState] = useState(meetingStatus);
   const [status, setStatus] = useState(initialStatus);
   const [messages, setMessages] = useState(initialMessages);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState(initialError ?? "");
   const [progressText, setProgressText] = useState("");
@@ -87,7 +94,7 @@ export default function DeliberationConsole({
   const [ceoSending, setCeoSending] = useState(false);
   const [recipient, setRecipient] = useState("ALL");
   const [chairClosing, setChairClosing] = useState(false);
-  const [summary, setSummary] = useState("");
+  const [summary, setSummary] = useState(initialVoiceSummary ?? "");
   const [summarizing, setSummarizing] = useState(false);
   const [summaryLanguage, setSummaryLanguage] = useState("__meeting__");
   const [customSummaryLanguage, setCustomSummaryLanguage] = useState("");
@@ -179,7 +186,7 @@ export default function DeliberationConsole({
   }, [sessionId, status, meetingState]);
 
   const agentTurns = useMemo(() => messages.filter((m) => m.speakerCode !== "CEO" && m.speakerCode !== "SYSTEM" && ["position", "challenge", "synthesis", "chair_follow_up"].includes(m.messageType)).length, [messages]);
-  const canRun = meetingState === "running" && ["ready", "running"].includes(status);
+  const canRun = !voiceActive && meetingState === "running" && ["ready", "running"].includes(status);
   const awaitingChairClose = meetingState === "running" && status === "completed";
   const expectedSpeaker = () => {
     const last = messages.at(-1);
@@ -204,7 +211,7 @@ export default function DeliberationConsole({
     finally { setRunning(false); }
   };
   const runMeeting = async () => {
-    if (running) return;
+    if (running || voiceActive) return;
     pauseRef.current = false; setPaused(false); setRunning(true); setError(""); setProgressText("Governed deliberation running…");
     try {
       for (let step = 0; step < 40; step += 1) {
@@ -227,7 +234,7 @@ export default function DeliberationConsole({
     window.setTimeout(() => ceoInputRef.current?.focus(), 80);
   };
   const sendCeoContribution = async () => {
-    const text = ceoText.trim(); if (text.length < 2 || ceoSending) return;
+    const text = ceoText.trim(); if (text.length < 2 || ceoSending || voiceActive) return;
     setCeoSending(true); setError("");
     try {
       const target = recipient === "ALL" ? "EVERYONE" : recipient;
@@ -246,7 +253,7 @@ export default function DeliberationConsole({
     finally { setChairClosing(false); }
   };
   const requestSummary = async () => {
-    if (summarizing) return;
+    if (summarizing || voiceActive) return;
     const requested = summaryLanguage === "__meeting__" ? "" : summaryLanguage === "__other__" ? customSummaryLanguage.trim() : summaryLanguage;
     if (summaryLanguage === "__other__" && requested.length < 2) { setError("Enter the summary language."); return; }
     if (messages.length < 2) { setRailMode("summary"); setRailOpen(true); return; }
@@ -361,7 +368,7 @@ export default function DeliberationConsole({
         </div>
         <div className={styles.secondaryControls}>
           <Button onClick={() => running ? pauseAgents() : continueDiscussion()} disabled={!canRun || (running && paused)}>{running ? (paused ? "Pausing…" : "Ⅱ Pause") : "▷ Resume"}</Button>
-          <Button onClick={requestSummary} disabled={summarizing} title="Generate a summary from recorded contributions">{summarizing ? "Summarizing…" : "Summary"}</Button>
+          <Button onClick={requestSummary} disabled={summarizing || voiceActive} title="Generate a summary from recorded contributions">{summarizing ? "Summarizing…" : "Summary"}</Button>
           <Button onClick={() => { setRailMode("transcript"); setRailOpen(true); }}>Notes</Button>
           <Button onClick={managerIntervention}>Intervene</Button>
         </div>
@@ -383,13 +390,33 @@ export default function DeliberationConsole({
       <div className={styles.mobileControls}><Button onClick={stepMeeting} disabled={!canRun || running}>{running ? "Working…" : "Next Action"}</Button><Button onClick={() => running ? pauseAgents() : continueDiscussion()} disabled={!canRun || (running && paused)}>{running ? "Pause" : "Resume"}</Button><Button onClick={managerIntervention}>Intervene</Button><Button onClick={() => { setRailMode("summary"); setRailOpen(true); }}>Summary</Button><Button onClick={() => setEndConfirm(true)} disabled={!awaitingChairClose || chairClosing}>End</Button></div>
     </div>
 
+    {voiceEnabled && meetingState === "running" && ["ready", "running"].includes(status) ? <div className={styles.voicePilot} inert={endConfirm}>
+      <VoiceMeeting sessionId={sessionId} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
+        onActive={(active) => { setVoiceActive(active); if (active) setRailMode("transcript"); }}
+        onSpeaker={setActiveSpeaker} onMessage={(message) => {
+          const agent = participants.find((participant) => participant.id === message.agent_id);
+          setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, {
+            id: message.id, turnIndex: message.turn_index, roundNo: message.round_no, messageType: message.message_type, content: message.content,
+            speakerCode: agent?.agentCode ?? "CEO", speakerName: agent?.name ?? managerDisplayName, speakerRole: agent?.roleTitle ?? "Meeting Chair",
+          }].sort((a, b) => a.turnIndex - b.turnIndex));
+        }} />
+      {discoveryEnabled ? <details>
+        <summary>Cross-department findings</summary>
+        {discovery?.length ? discovery.map((finding) => <article key={finding.id}>
+          <strong>{finding.title}</strong>
+          <p>{finding.finding}</p>
+          <p>{finding.reason}</p>
+          <small>{finding.source_department} · {finding.source_project} · {finding.source_status === "proposed" ? "Proposal in source project" : `${finding.source_status} in source project`} · {finding.recorded_on}</small>
+        </article>) : <p>{discovery === null ? "Shared findings are temporarily unavailable." : "No relevant shared records."}</p>}
+      </details> : null}
+    </div> : null}
     {endConfirm ? <div className={styles.confirmBackdrop}><div role="alertdialog" aria-modal="true" aria-labelledby="end-meeting-title" className={styles.confirmDialog}><h2 id="end-meeting-title">End this meeting?</h2><p>The Agent synthesis is complete. Close the meeting to continue to the Human CEO decision gate.</p><Button autoFocus onClick={() => setEndConfirm(false)}>Keep meeting open</Button><Button className={styles.endAction} onClick={closeMeeting} disabled={chairClosing}>Confirm End Meeting</Button></div></div> : null}
     {navOpen ? <div className={styles.navDrawerBackdrop} onClick={() => setNavOpen(false)}><nav className={styles.navDrawer} onClick={(e) => e.stopPropagation()}><Button onClick={() => meetingState === "completed" ? router.push("/meetings") : document.querySelector<HTMLButtonElement>(".boardroom-leave-room")?.click()}>Leave room</Button><div><strong>RYTHM Workspace</strong><Button onClick={() => setNavOpen(false)}>×</Button></div><Button title="Meeting History" onClick={() => router.push("/meetings")}>Meetings</Button><Button title="Reports" onClick={() => router.push("/command-center")}>Command Center</Button><Button title="Files & Docs" onClick={() => router.push("/company-library")}>Company Library</Button><Button onClick={() => router.push("/studio/agents")}>Agent Studio</Button><Button onClick={() => router.push("/projects")}>Projects</Button><Button onClick={() => router.push("/settings")}>Settings</Button><Button onClick={() => { setRailMode("governance"); setRailOpen(true); setNavOpen(false); }}>Key Decisions</Button></nav></div> : null}
 
     <aside aria-label="Meeting notes and governance" inert={!railOpen || endConfirm} className={`${styles.liveRail} ${railOpen ? styles.liveRailOpen : ""}`}>
       <nav className={styles.railTabs}><Button className={railMode === "transcript" ? styles.railTabActive : ""} onClick={() => setRailMode("transcript")}>Live</Button><Button className={railMode === "summary" ? styles.railTabActive : ""} onClick={() => setRailMode("summary")}>Summary</Button><Button className={railMode === "governance" ? styles.railTabActive : ""} onClick={() => setRailMode("governance")}>Governance</Button><Button aria-label="Close meeting panel" onClick={() => setRailOpen(false)}>×</Button></nav>
-      {railMode === "transcript" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="ALL">To: Everyone</option>{participants.map((agent) => <option key={agent.id} value={agent.agentCode}>To: {agent.name}</option>)}</select><input ref={ceoInputRef} value={ceoText} onChange={(e) => setCeoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendCeoContribution(); } }} placeholder="Message, question, challenge or direction…" /><Button onClick={() =>sendCeoContribution()} disabled={ceoSending || ceoText.trim().length < 2}>{ceoSending ? "Sending…" : "Send"}</Button></div>{latest.length ? latest.map((m, index) => <article key={`${m.turnIndex}-${index}`} className={`${styles.liveMessage} ${m.speakerCode === "CEO" ? styles.liveMessageCeo : ""}`}><div><strong>{m.speakerName}</strong><span>R{m.roundNo}</span></div><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.content}</p></article>) : <p className={styles.railEmpty}>No transcript yet. Use Next Action or Play to begin.</p>}</div> : null}
-      {railMode === "summary" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={summaryLanguage} onChange={(e) => setSummaryLanguage(e.target.value)}><option value="__meeting__">Meeting language</option><option value="English">English</option><option value="German">German</option><option value="Hungarian">Hungarian</option><option value="__other__">Other…</option></select>{summaryLanguage === "__other__" ? <input value={customSummaryLanguage} onChange={(e) => setCustomSummaryLanguage(e.target.value)} placeholder="Language" /> : null}<Button onClick={() =>requestSummary()} disabled={summarizing || messages.length < 2}>{summarizing ? "Working…" : "Generate summary"}</Button></div><div className={styles.summaryPane}>{summary || "No summary generated yet."}</div></div> : null}
+      {railMode === "transcript" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="ALL">To: Everyone</option>{participants.map((agent) => <option key={agent.id} value={agent.agentCode}>To: {agent.name}</option>)}</select><input ref={ceoInputRef} value={ceoText} onChange={(e) => setCeoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendCeoContribution(); } }} placeholder="Message, question, challenge or direction…" /><Button onClick={() =>sendCeoContribution()} disabled={voiceActive || ceoSending || ceoText.trim().length < 2}>{ceoSending ? "Sending…" : "Send"}</Button></div>{latest.length ? latest.map((m, index) => <article key={`${m.turnIndex}-${index}`} className={`${styles.liveMessage} ${m.speakerCode === "CEO" ? styles.liveMessageCeo : ""}`}><div><strong>{m.speakerName}</strong><span>R{m.roundNo}</span></div><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.content}</p></article>) : <p className={styles.railEmpty}>No transcript yet. Use Next Action or Play to begin.</p>}</div> : null}
+      {railMode === "summary" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={summaryLanguage} onChange={(e) => setSummaryLanguage(e.target.value)}><option value="__meeting__">Meeting language</option><option value="English">English</option><option value="German">German</option><option value="Hungarian">Hungarian</option><option value="__other__">Other…</option></select>{summaryLanguage === "__other__" ? <input value={customSummaryLanguage} onChange={(e) => setCustomSummaryLanguage(e.target.value)} placeholder="Language" /> : null}<Button onClick={() =>requestSummary()} disabled={summarizing || voiceActive || messages.length < 2}>{summarizing ? "Working…" : "Generate summary"}</Button></div><div className={styles.summaryPane}>{summary || "No summary generated yet."}</div></div> : null}
       {railMode === "governance" ? <div className={styles.railScroll}><div className={styles.governancePane}><strong>Human CEO authority</strong><p>No Agent can finalize consequential decisions or authorize external actions.</p><strong>Legal triage</strong><p>{legalTriageReason || legalTriage}</p>{legalTriage === "recommended" && !legalReview ? <Button onClick={requestLegalReview} disabled={legalReviewRunning}>{legalReviewRunning ? "Running A-106…" : "Run A-106 review"}</Button> : null}{legalReview ? <><strong>{legalReview.outcome}</strong><p>{legalReview.executive_note}</p><p>{legalReview.risk_summary}</p></> : null}<p>Budget cap: ${budgetCapUsd.toFixed(2)}</p>{meetingState === "completed" ? <Button onClick={() => setDismissed(true)}>Open Human CEO decision form</Button> : null}</div></div> : null}
     </aside>
   </section>;

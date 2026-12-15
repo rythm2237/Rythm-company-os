@@ -39,6 +39,8 @@ export type LegacyModelFallback = {
   reason: "legacy_agent" | "explicit_fixed_model" | "compatibility";
 };
 
+export type AiResponseSchema = { name: string; schema: Record<string, unknown> };
+
 export type AiGatewayRequest = {
   organizationId: string;
   actor: AiGatewayActor;
@@ -54,6 +56,7 @@ export type AiGatewayRequest = {
   attachmentFailurePolicy?: "fail" | "retry_without_binary";
   mode?: "chat" | "task";
   maxOutputTokens?: number;
+  responseSchema?: AiResponseSchema;
   timeoutMs?: number;
   agentPolicy?: AgentRoutingPolicy;
   tenantPolicy?: TenantAiPolicy;
@@ -106,6 +109,7 @@ export type ProviderExecutionInput = {
   attachmentFailurePolicy?: "fail" | "retry_without_binary";
   timeoutMs?: number;
   maxOutputTokens?: number;
+  responseSchema?: AiResponseSchema;
   reasoningLevel?: RoutingDecision["reasoningLevel"];
 };
 

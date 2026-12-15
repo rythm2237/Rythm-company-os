@@ -17,7 +17,20 @@ export type DirectExecutionInventoryItem = {
   reviewPoint: string;
 };
 
+export const MEETING_VOICE_MEDIA_PATH = "lib/meetings/voice-openai.ts";
+
 export const DIRECT_EXECUTION_INVENTORY: DirectExecutionInventoryItem[] = [
+  {
+    path: MEETING_VOICE_MEDIA_PATH,
+    classification: ["B", "D"],
+    disposition: "adapter_boundary",
+    owner: "Boardroom",
+    scope: "Allowlisted pilot OpenAI Realtime transcription signaling and authorized speech playback",
+    risk: "Synthetic microphone audio and spoken text are transmitted to OpenAI under a bounded meeting reservation",
+    reason: "The text AI Gateway does not transport WebRTC signaling or audio bytes. All agent reasoning remains inside the text Gateway.",
+    migrationPlan: "Keep media transport separate from text inference under the same meeting authorization.",
+    reviewPoint: "Provider, credential scope, audio retention, and session budget changes",
+  },
   {
     path: "lib/integrations/computer-use/runtime.ts",
     classification: ["B", "D", "H"],
