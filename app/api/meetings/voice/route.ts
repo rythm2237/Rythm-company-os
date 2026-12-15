@@ -1,3 +1,4 @@
+import { voiceConnectionAllowance as connectionAllowance, voiceSpeechAllowance as speechAllowance, voiceTextAllowance as textAllowance } from "@/lib/meetings/meeting-cost";
 import { readMeetingFindings } from "@/lib/meetings/discovery";
 import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
 import { randomUUID } from "node:crypto";
@@ -17,10 +18,6 @@ export const maxDuration = 60;
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 const json = (value: object, status = 200) => NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 409) => json({ error }, status);
-const textAllowance = 0.035;
-const speechAllowance = 0.025;
-// Reserve for the provider's full session lifetime, even if the browser disappears.
-const connectionAllowance = 0.40;
 
 type TranscriptRow = {
   id: string;
@@ -83,7 +80,7 @@ export async function POST(request: Request) {
   if (!session?.project_id) return fail("An open project meeting is required.", 404);
   const [{ data: meeting }, { data: project }, { data: roster }] = await Promise.all([
     supabase.from("meetings").select("id,title,purpose,agenda").eq("organization_id", organizationId)
-      .eq("id", session.meeting_id).eq("project_id", session.project_id).eq("status", "running").eq("human_join_allowed", true).maybeSingle(),
+      .eq("id", session.meeting_id).eq("project_id", session.project_id).eq("status", "running").eq("human_join_allowed", true).eq("meeting_mode", "voice").maybeSingle(),
     supabase.from("projects").select("id").eq("id", session.project_id).eq("organization_id", organizationId).maybeSingle(),
     supabase.from("meeting_agent_participants")
       .select("session_role,agents!inner(id,agent_code,display_name,name,role_title,purpose,work_style)")

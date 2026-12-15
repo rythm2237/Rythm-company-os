@@ -76,7 +76,7 @@ async function createMeeting(owner, projectId) {
   check(await admin.from("agents").insert(roster), "create synthetic Rythm agent roster");
   check(await admin.from("meetings").insert({
     id: meeting, organization_id: owner.org, project_id: projectId, title: "Synthetic voice rollout retrospective",
-    purpose: "Review the rollout schedule, dependencies and unresolved questions.", status: "running", started_at: new Date().toISOString(),
+    purpose: "Review the rollout schedule, dependencies and unresolved questions.", status: "running", meeting_mode: "voice", started_at: new Date().toISOString(),
     agenda: ["Confirm rollout date", "Review delivery dependency"], human_join_allowed: true, created_by_user_id: owner.userId,
   }), "create synthetic meeting");
   check(await admin.from("meeting_agent_sessions").insert({

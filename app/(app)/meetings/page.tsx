@@ -43,9 +43,8 @@ async function createMeeting(formData:FormData){
   const selected=agents??[];
   if(selected.length!==requestedAgentIds.length||selected.some(a=>!a.enabled||a.agent_code==="T-001"))redirect(`/meetings?error=${encodeURIComponent("Only enabled Boardroom Agents may be selected.")}`);
   if(!selected.some(a=>isMeetingSynthesizer(a)))redirect(`/meetings?error=${encodeURIComponent("An Executive Orchestrator or Strategy Director is required for governed synthesis.")}`);
-  const now=new Date().toISOString();
-  const status:MeetingStatus=launchMode==="now"?"running":"scheduled";
-  const {data:meeting,error:meetingError}=await supabase.from("meetings").insert({organization_id:organizationId,title,purpose,status,scheduled_for:launchMode==="schedule"?scheduled!.toISOString():null,started_at:launchMode==="now"?now:null,agenda,human_join_allowed:chairMode==="live",created_by_user_id:user.id}).select("id").single();
+  const status:MeetingStatus=launchMode==="now"?"draft":"scheduled";
+  const {data:meeting,error:meetingError}=await supabase.from("meetings").insert({organization_id:organizationId,title,purpose,status,scheduled_for:launchMode==="schedule"?scheduled!.toISOString():null,agenda,human_join_allowed:chairMode==="live",created_by_user_id:user.id}).select("id").single();
   if(meetingError||!meeting)redirect(`/meetings?error=${encodeURIComponent(meetingError?.message??"Meeting could not be created.")}`);
   const {data:session,error:sessionError}=await supabase.from("meeting_agent_sessions").insert({organization_id:organizationId,meeting_id:meeting.id,status:"ready",decision_question:decisionQuestion,language,max_rounds:rounds,budget_cap_usd:budget,external_research_allowed:false}).select("id").single();
   if(sessionError||!session){await supabase.from("meetings").delete().eq("id",meeting.id).eq("organization_id",organizationId);redirect(`/meetings?error=${encodeURIComponent("Governed Agent session could not be prepared.")}`);}
@@ -54,7 +53,7 @@ async function createMeeting(formData:FormData){
   if(participantError){await supabase.from("meeting_agent_sessions").delete().eq("id",session.id).eq("organization_id",organizationId);await supabase.from("meetings").delete().eq("id",meeting.id).eq("organization_id",organizationId);redirect(`/meetings?error=${encodeURIComponent("Selected Agents could not be authorized for the Boardroom.")}`);}
   await supabase.from("audit_events").insert([{organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.created",object_type:"meeting",object_id:meeting.id,risk_level:"low",payload:{title,status,agenda_count:agenda.length,launch_mode:launchMode,chair_mode:chairMode}},{organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.agent_session_prepared",object_type:"meeting",object_id:meeting.id,risk_level:"medium",payload:{session_id:session.id,agents:ordered.map(a=>a.agent_code),rounds,budget_cap_usd:budget,language,chair_mode:chairMode,external_actions:false,external_research:false,enabled_agents_only:true}}]);
   revalidatePath("/meetings");revalidatePath("/meetings/room");revalidatePath("/command-center");
-  if(launchMode==="now")redirect(`/meetings/room?meeting=${meeting.id}&session=${session.id}&message=${encodeURIComponent("Governed Boardroom created. Start Agent deliberation when ready.")}`);
+  if(launchMode==="now")redirect(`/meetings/room?meeting=${meeting.id}&session=${session.id}&message=${encodeURIComponent("Governed Boardroom prepared. Choose a meeting mode before entering.")}`);
   redirect(`/meetings?meeting=${meeting.id}&status=scheduled&message=${encodeURIComponent("Governed meeting scheduled and Agent session prepared.")}`);
 }
 
@@ -64,7 +63,14 @@ async function transitionMeeting(formData:FormData){
   const meetingId=String(formData.get("meetingId")??"");const transition=String(formData.get("transition")??"");const minutes=String(formData.get("minutes")??"").trim();const actionItems=String(formData.get("actionItems")??"").split("\n").map(v=>v.trim()).filter(Boolean);const rawPriority=Number(formData.get("actionPriority")??3);const actionPriority=Number.isInteger(rawPriority)&&rawPriority>=1&&rawPriority<=5?rawPriority:3;
   const {data:meeting}=await supabase.from("meetings").select("id,title,status").eq("id",meetingId).eq("organization_id",organizationId).maybeSingle();if(!meeting)redirect("/meetings?error=Meeting%20not%20found.");
   const now=new Date().toISOString();let update:Record<string,unknown>;let nextStatus:MeetingStatus;let eventType:string;
-  if(transition==="start"&&(meeting.status==="draft"||meeting.status==="scheduled")){nextStatus="running";eventType="meeting.started";update={status:nextStatus,started_at:now};}
+  if(transition==="start"&&(meeting.status==="draft"||meeting.status==="scheduled")){
+    const { data: session, error: sessionError } = await supabase.from("meeting_agent_sessions").select("id")
+      .eq("organization_id", organizationId).eq("meeting_id", meeting.id)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (sessionError) redirect(`/meetings?meeting=${meeting.id}&error=The%20Boardroom%20session%20could%20not%20be%20loaded.`);
+    if (session) redirect(`/meetings/room?meeting=${meeting.id}&session=${session.id}`);
+    nextStatus="running";eventType="meeting.started";update={status:nextStatus,started_at:now};
+  }
   else if(transition==="complete"&&meeting.status==="running"){if(minutes.length<3)redirect(`/meetings?meeting=${meetingId}&error=Meeting%20minutes%20are%20required.`);nextStatus="completed";eventType="meeting.completed";update={status:nextStatus,minutes:{text:minutes},ended_at:now};}
   else if(transition==="cancel"&&meeting.status!=="completed"&&meeting.status!=="cancelled"){nextStatus="cancelled";eventType="meeting.cancelled";update={status:nextStatus,ended_at:now};}
   else redirect(`/meetings?meeting=${meetingId}&error=This%20meeting%20transition%20is%20not%20allowed.`);

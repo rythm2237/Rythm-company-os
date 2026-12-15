@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { estimateMeetingModes, voiceMinimumBudget } from "../lib/meetings/meeting-cost";
+import { getRuntimeConfig } from "../lib/runtime-config";
 import { voicePilotEnabled } from "../lib/meetings/voice-config";
 import { PGlite } from "@electric-sql/pglite";
 import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, requiresVoiceClarification, nextVoiceAgent, parseVoiceReply, type VoiceAgent } from "../lib/meetings/voice-turn";
@@ -14,6 +16,27 @@ const roster: VoiceAgent[] = [
   { id: secondAgent, agent_code: "D-001", name: "Delivery Planner", display_name: "Sasha", role_title: "Delivery Planner", purpose: "Coordinate rollout schedule and capacity", work_style: null, session_role: "advisor" },
   { id: thirdAgent, agent_code: "F-001", name: "Finance Agent", display_name: "Robin", role_title: "Finance Lead", purpose: "Review funding and cost estimates", work_style: null, session_role: "advisor" },
 ];
+
+test("pre-entry estimates separate text model usage from the voice reservation", () => {
+  const config = { ...getRuntimeConfig(), inputCostPerMillionUsd: 2, outputCostPerMillionUsd: 10 };
+  const costs = estimateMeetingModes(config, 3, 2);
+  assert.equal(costs.calls, 7);
+  assert.equal(costs.textEstimate, 0.105);
+  assert.equal(Number(costs.voiceEstimate.toFixed(2)), 0.58);
+  assert.equal(voiceMinimumBudget, 0.46);
+});
+
+test("stored meeting mode defaults to text and rejects invalid values", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec("create table public.meetings (id integer primary key); insert into public.meetings values (1)");
+    await db.exec(await readFile("supabase/migrations/20261215070000_meeting_mode_choice.sql", "utf8"));
+    assert.deepEqual((await db.query("select meeting_mode from public.meetings where id = 1")).rows, [{ meeting_mode: "text" }]);
+    await db.exec("update public.meetings set meeting_mode = 'voice' where id = 1");
+    assert.deepEqual((await db.query("select meeting_mode from public.meetings where id = 1")).rows, [{ meeting_mode: "voice" }]);
+    await assert.rejects(db.exec("update public.meetings set meeting_mode = 'invalid' where id = 1"), /check constraint/);
+  } finally { await db.close(); }
+});
 
 test("production voice expires and is restricted to the configured test meeting and chair", (context) => {
   const values = {
