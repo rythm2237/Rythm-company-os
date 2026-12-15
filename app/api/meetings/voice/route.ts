@@ -1,3 +1,4 @@
+import { streamVoiceAudio } from "@/lib/meetings/voice-audio-stream";
 import { voiceConnectionAllowance as connectionAllowance, voiceSpeechAllowance as speechAllowance, voiceTextAllowance as textAllowance } from "@/lib/meetings/meeting-cost";
 import { readMeetingFindings } from "@/lib/meetings/discovery";
 import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
@@ -10,7 +11,7 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { connectVoiceTranscription, disconnectVoiceTranscription, synthesizeVoice } from "@/lib/meetings/voice-openai";
-import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, requiresVoiceClarification, voiceReplySchema, voiceNames, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
+import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, requiresVoiceClarification, voiceReplySchema, voiceForAgent, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
       .eq("id", session.meeting_id).eq("project_id", session.project_id).eq("status", "running").eq("human_join_allowed", true).eq("meeting_mode", "voice").maybeSingle(),
     supabase.from("projects").select("id").eq("id", session.project_id).eq("organization_id", organizationId).maybeSingle(),
     supabase.from("meeting_agent_participants")
-      .select("session_role,agents!inner(id,agent_code,display_name,name,role_title,purpose,work_style)")
+      .select("session_role,agents!inner(id,agent_code,display_name,name,role_title,purpose,work_style,meeting_voice)")
       .eq("organization_id", organizationId).eq("session_id", sessionId).eq("explicitly_authorized_by_ceo", true)
       .eq("agents.organization_id", organizationId).eq("agents.enabled", true).order("seat_order").limit(4),
   ]);
@@ -95,12 +96,36 @@ export async function POST(request: Request) {
     return fail("Authorize one facilitator and two enabled agents in the meeting roster.");
   }
 
+  const budgetState = async (requestId?: string, multiplier?: number) => {
+    const { data, error } = await admin.rpc("meeting_voice_budget", {
+      p_org: organizationId, p_session: sessionId, p_chair: user.id, p_ceiling: ceiling,
+      p_request: requestId ?? null, p_multiplier: multiplier ?? null,
+    });
+    if (error || !data) return { error: "Voice budget is unavailable." };
+    return data as { initial?: number; cap?: number; used?: number; ceiling?: number; increase?: number; error?: string };
+  };
+  if (action === "budget" || action === "budget-increase") {
+    const approving = action === "budget-increase";
+    if (approving && (!uuid(body.requestId) || typeof body.multiplier !== "number" || ![0.5, 1, 2].includes(body.multiplier))) {
+      return fail("Invalid budget approval.", 400);
+    }
+    const budget = await budgetState(approving ? body.requestId as string : undefined, approving ? body.multiplier as number : undefined);
+    return budget.error ? fail(budget.error) : json({ budget });
+  }
+  let humanMessage: TranscriptRow | undefined;
+  const turnJson = (value: object, status = 200) => json({ ...value, humanMessage }, status);
+  const reservationFailure = async (error: string) => {
+    if (!/budget/i.test(error)) return fail(error);
+    const budget = await budgetState();
+    return turnJson({ budgetBlocked: true, budget: budget.error ? undefined : budget }, 402);
+  };
+
   if (action === "start") {
     const sdp = body.sdp;
     if (typeof sdp !== "string" || !sdp.startsWith("v=0")) return fail("Invalid WebRTC offer.", 400);
     if (Number(entitlement?.max_ai_cost_per_request ?? Infinity) < connectionAllowance) return fail("Voice connection exceeds the request budget.");
     const start = await step("start", { charge: connectionAllowance });
-    if (start.error) return fail(start.error);
+    if (start.error) return await reservationFailure(start.error);
     if (start.callId) await disconnectVoiceTranscription(start.callId, user.id);
     try {
       const connection = await connectVoiceTranscription(sdp, user.id);
@@ -133,9 +158,10 @@ export async function POST(request: Request) {
       body.content.trim(),
     ].filter(Boolean).join(" ");
     const result = await step("human", { eventId, agentId: target?.id, content });
-    return result.error ? fail(result.error) : json(result);
-  }
-  if (action !== "next") return fail("Unknown voice action.", 400);
+    if (result.error) return fail(result.error);
+    if (body.reply !== true) return json(result);
+    humanMessage = result.message;
+  } else if (action !== "next") return fail("Unknown voice action.", 400);
 
   const [{ data: state }, { data: history, error: historyError }] = await Promise.all([
     admin.from("meeting_voice_runs").select("floor_id,used_agents,addressed_agent,await_clarification")
@@ -146,19 +172,22 @@ export async function POST(request: Request) {
       .not("voice_event_id", "is", null).order("turn_index", { ascending: false }).limit(16),
   ]);
   if (!state || state.floor_id !== eventId || historyError) return fail("Voice context changed.");
-  if (state.await_clarification) return json({ continue: false });
+  if (state.await_clarification) return turnJson({ continue: false });
   const rows = ((history ?? []) as TranscriptRow[]).reverse();
   const chair = rows.find((row) => row.voice_event_id === eventId && row.speaker_type === "human_ceo");
   if (!chair) return fail("The chair's transcript is unavailable.");
   const agenda = Array.isArray(meeting.agenda) ? meeting.agenda.map(String).join(" | ").slice(0, 1000) : "";
-  const agent = nextVoiceAgent(agents, state.used_agents, state.addressed_agent, chair.content, agenda, rows.at(-1)?.content ?? "");
-  if (!agent) return json({ continue: false });
+  const lastSpeaker = rows.findLast((row) => row.message_type === "voice_turn")?.agent_id;
+  const lastSeat = agents.findIndex((agent) => agent.id === lastSpeaker);
+  const recentOrder = [...agents.slice(lastSeat + 1), ...agents.slice(0, lastSeat + 1)];
+  const agent = nextVoiceAgent(recentOrder, state.used_agents, state.addressed_agent, chair.content, agenda, rows.at(-1)?.content ?? "");
+  if (!agent) return turnJson({ continue: false });
   const turnId = randomUUID();
   const allowance = Math.min(textAllowance, Number(entitlement?.max_ai_cost_per_request ?? Infinity) - speechAllowance);
   if (allowance <= 0) return fail("Voice response exceeds the request budget.");
   const uncertain = requiresVoiceClarification(chair.content);
   const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: (uncertain ? 0 : allowance) + speechAllowance });
-  if (claim.error) return fail(claim.error);
+  if (claim.error) return await reservationFailure(claim.error);
 
   let phase = "evidence lookup";
   const sendSpeech = async (speech: string, content: string, clarify: boolean) => {
@@ -166,8 +195,8 @@ export async function POST(request: Request) {
     const prepared = await step("prepare", { eventId: turnId, content, clarify });
     if (prepared.error) return fail(prepared.error);
     phase = "speech synthesis";
-    const audio = await synthesizeVoice(speech, voiceNames[agents.indexOf(agent)], user.id);
-    return json({ turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content });
+    const audio = await synthesizeVoice(speech, voiceForAgent(agent), user.id);
+    return turnJson({ turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content });
   };
   try {
     if (uncertain) {
@@ -175,13 +204,14 @@ export async function POST(request: Request) {
       return await sendSpeech(question, question, true);
     }
     const query = evidenceQuery(chair.content, meeting.title + " " + agenda);
-    const { data: docs, error: evidenceError } = await supabase.rpc("meeting_project_evidence", {
-      p_org: organizationId, p_project: session.project_id, p_query: query,
-    });
+    const [{ data: docs, error: evidenceError }, rawFindings] = await Promise.all([
+      supabase.rpc("meeting_project_evidence", { p_org: organizationId, p_project: session.project_id, p_query: query }),
+      readMeetingFindings(organizationId, user.id, session.project_id).catch(() => []),
+    ]);
     if (evidenceError) throw new Error("Project evidence lookup is unavailable.");
     const evidence = ((docs ?? []) as { id: string; title: string; content: string }[])
       .map((doc, index) => ({ ref: `D${index + 1}`, id: doc.id, title: doc.title, text: doc.content }));
-    const findings = (await readMeetingFindings(organizationId, user.id, session.project_id).catch(() => []))
+    const findings = rawFindings
       // Source proposals are shown to the chair with their status. The model cannot quote them as decisions.
       .filter((finding) => finding.source_status !== "proposed")
       .map((finding, index) => ({
@@ -214,7 +244,8 @@ export async function POST(request: Request) {
       allowEscalation: false,
       maxEscalations: 0,
     };
-    const getReply = (correction?: string) => executeAiRequest({
+    const streaming = body.stream === true;
+    const getReply = (correction?: string, opening?: string) => executeAiRequest({
       organizationId,
       actor: { type: "agent", userId: user.id, agentId: agent.id },
       context: { meetingId: meeting.id, meetingSessionId: sessionId, projectId: session.project_id },
@@ -223,9 +254,12 @@ export async function POST(request: Request) {
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
         "Return only JSON with kind (response, clarify, or pass), speech (at most 550 characters), references (up to six input reference IDs), and evidence_claims.",
         "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt. Copy a short exact, contiguous substring of the cited input text, preserving its words. Use an empty array for questions and proposals without factual claims.",
-        "If you are the facilitator, briefly address the first agenda question and leave specialist details for the relevant specialist. If an earlier agent covered the first agenda question, address any remaining part of the chair's request from your role.",
+        "Speak directly to the chair as a colleague around a table. Start with the point, vary your phrasing, and avoid formal introductions, recital of the agenda, and handoffs to another speaker.",
         "This is spoken discussion. State what is a fact, assumption, proposal, or unresolved disagreement in plain language. No approval or external action is authorized.",
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
+        ...(streaming ? [opening
+          ? "Add one brief sentence only if it adds information to the opening. Do not repeat, contradict or rephrase the opening. If nothing useful remains, return pass."
+          : "Start with one short, self-contained spoken sentence of at most 180 characters. Give the direct answer first."] : []),
         ...(findings.length ? ["Shared findings apply to their source project only. State the source department and its record status when citing one. Ask for clarification if a possible conflict or duplicate is uncertain. A shared finding never changes this project's decision status."] : []),
         "Every response requires references to its supporting input. If wording is ambiguous, transcription confidence is low, or evidence is missing or contradictory, ask one focused clarifying question before making a definitive claim.",
         "Answer the chairTurn as spoken. The agenda and decision question are context only. If the latest speech is garbled, changes a date without identifying it, or has an unclear reference, ask the chair which specific detail they mean. Do not substitute an answer to a previous question.",
@@ -239,10 +273,11 @@ export async function POST(request: Request) {
         facilitationRole: ["synthesizer", "facilitator"].includes(agent.session_role), previousTurn: turns.at(-1)?.ref,
         turns, evidence, ...(findings.length ? { authorizedSharedFindings: findings } : {}),
         ...(correction ? { evidenceValidationFeedback: correction } : {}),
+        ...(opening ? { previouslyDeliveredOpening: opening } : {}),
       }),
       conversationLanguage: session.language,
       responseSchema: voiceReplySchema([...references.keys()]),
-      mode: "task", maxOutputTokens: 850, timeoutMs: Math.min(config.agentTimeoutMs, 18_000),
+      mode: "task", maxOutputTokens: streaming ? 360 : 850, timeoutMs: Math.min(config.agentTimeoutMs, streaming ? 12_000 : 18_000),
       agentPolicy,
       tenantPolicy,
       legacyFallback: { provider: "openai", model: dryRunModel, reason: "compatibility" },
@@ -261,6 +296,7 @@ export async function POST(request: Request) {
     phase = "response validation";
     let answer = parseVoiceReply(initial.outputText, allowed);
     const review = validate(answer);
+    const repairedOpening = Boolean(review?.human_review_required);
     if (review?.human_review_required) {
       phase = "source validation";
       const problems = review.claims.filter((claim) => !claim.supported_by_source_excerpt)
@@ -278,11 +314,44 @@ export async function POST(request: Request) {
     }
     if (answer.kind === "pass") {
       const discarded = await step("discard", { eventId: turnId });
-      return discarded.error ? fail(discarded.error) : json({ continue: discarded.continue });
+      return discarded.error ? fail(discarded.error) : turnJson({ continue: discarded.continue });
     }
-    const cited = answer.references.map((ref) => references.get(ref)).join("; ");
-    const content = answer.speech + (cited ? `\n[Sources: ${cited}]` : "");
-    return await sendSpeech(answer.speech, content, answer.kind === "clarify");
+    const withSources = (speech: string, ids: string[]) => {
+      const cited = [...new Set(ids)].map((ref) => references.get(ref)).join("; ");
+      return speech + (cited ? `\n[Sources: ${cited}]` : "");
+    };
+    const content = withSources(answer.speech, answer.references);
+    if (!streaming || answer.kind === "clarify") return await sendSpeech(answer.speech, content, answer.kind === "clarify");
+
+    const opening = answer;
+    const speaker = agent.display_name ?? agent.name;
+    const voice = voiceForAgent(agent);
+    const prepared = await step("prepare", { eventId: turnId, content, clarify: false });
+    if (prepared.error) return fail(prepared.error);
+    return streamVoiceAudio({
+      turnId, participant: { speaker, speakerCode: agent.agent_code }, humanMessage,
+      opening: opening.speech,
+      continuation: async () => {
+        if (repairedOpening) return null;
+        const result = await getReply(undefined, opening.speech);
+        const reply = parseVoiceReply(result.outputText, allowed);
+        if (reply.kind !== "response" || validate(reply)?.human_review_required
+          || reply.speech.toLowerCase() === opening.speech.toLowerCase()) return null;
+        return { speech: reply.speech, content: withSources(opening.speech + " " + reply.speech, [...opening.references, ...reply.references]) };
+      },
+      synthesize: (speech, signal) => synthesizeVoice(speech, voice, user.id, signal),
+      turnCurrent: async () => {
+        const { data } = await admin.from("meeting_voice_runs").select("session_id")
+          .eq("session_id", sessionId).eq("organization_id", organizationId).eq("chair_id", user.id)
+          .eq("connection_id", connectionId).eq("turn_id", turnId).gt("expires_at", new Date().toISOString()).maybeSingle();
+        return Boolean(data);
+      },
+      saveContinuation: async (combined) => {
+        const update = await step("prepare", { eventId: turnId, content: combined, clarify: false });
+        return !update.error;
+      },
+      discard: () => step("discard", { eventId: turnId }),
+    });
   } catch {
     // Failed or unheard speech cannot become evidence. Reservations remain charged.
     await step("discard", { eventId: turnId });

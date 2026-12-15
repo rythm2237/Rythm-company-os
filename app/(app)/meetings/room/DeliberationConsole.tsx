@@ -20,6 +20,7 @@ type LegalReview = { id?: string; status?: string; outcome?: string | null; exec
 type Props = {
   sessionId: string;
   voiceEnabled?: boolean;
+  voiceAutoStart?: boolean;
   discoveryEnabled?: boolean;
   discovery?: MeetingFinding[] | null;
   initialVoiceSummary?: string;
@@ -76,7 +77,7 @@ async function postMeetingTurn(sessionId: string) {
 
 export default function DeliberationConsole({
   sessionId, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
-  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, initialVoiceSummary, discoveryEnabled, discovery,
+  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, voiceAutoStart, initialVoiceSummary, discoveryEnabled, discovery,
 }: Props) {
   const router = useRouter();
   const pauseRef = useRef(false);
@@ -149,10 +150,10 @@ export default function DeliberationConsole({
     });
   }, [meetingStatus, initialStatus, initialMessages]);
   useEffect(() => {
-    if (meetingState !== "running") return;
+    if (meetingState !== "running" || voiceActive) return;
     const timer = window.setInterval(() => router.refresh(), 3000);
     return () => window.clearInterval(timer);
-  }, [meetingState, router]);
+  }, [meetingState, router, voiceActive]);
   useEffect(() => {
     const update = () => {
       if (!meetingStartedAt) { setElapsed(0); return; }
@@ -391,7 +392,7 @@ export default function DeliberationConsole({
     </div>
 
     {voiceEnabled && meetingState === "running" && ["ready", "running"].includes(status) ? <div className={styles.voicePilot} inert={endConfirm}>
-      <VoiceMeeting sessionId={sessionId} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
+      <VoiceMeeting sessionId={sessionId} autoStart={voiceAutoStart} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
         onActive={(active) => { setVoiceActive(active); if (active) setRailMode("transcript"); }}
         onSpeaker={setActiveSpeaker} onMessage={(message) => {
           const agent = participants.find((participant) => participant.id === message.agent_id);

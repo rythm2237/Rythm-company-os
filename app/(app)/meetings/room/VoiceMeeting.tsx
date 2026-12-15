@@ -1,6 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { takeVoiceEntry } from "./MeetingEntryButton";
+import styles from "./boardroom-immersive.module.css";
+
+type Budget = { initial: number; cap: number; used: number; ceiling: number };
+const formatUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const connectionMs = 4.5 * 60_000;
+const budgetOptions = [0.5, 1, 2] as const;
+
 
 type Message = {
   id: string;
@@ -13,8 +22,11 @@ type Message = {
 
 type Result = {
   error?: string;
+  budget?: Budget;
+  budgetBlocked?: boolean;
   sdp?: string;
   message?: Message;
+  humanMessage?: Message;
   continue?: boolean;
   audio?: string;
   speaker?: string;
@@ -23,7 +35,17 @@ type Result = {
   turnId?: string;
 };
 
-type Floor = { providerId?: string; eventId: string; ready: Promise<Result>; endedAt?: number; finalized?: boolean };
+type Floor = {
+  eventId: string;
+  ready: Promise<Result>;
+  endedAt?: number;
+  finalized?: boolean;
+  responding?: boolean;
+  chunks: TranscriptionChunk[];
+  lastCommitAt: number;
+  abort: AbortController;
+};
+type TranscriptionChunk = { floor: Floor; id: string; final: boolean; done?: boolean; text?: string; uncertain?: boolean };
 
 type Run = {
   id: string;
@@ -34,7 +56,8 @@ type Run = {
   silenceTimer?: number;
   audioContext?: AudioContext;
   floor?: Floor;
-  committing: Floor[];
+  committing: TranscriptionChunk[];
+  transcripts: Map<string, TranscriptionChunk>;
   lastLoudAt: number;
   playback?: { url: string; cancel: () => void };
 };
@@ -44,45 +67,118 @@ type Props = {
   sessionId: string;
   participants: Participant[];
   disabled: boolean;
+  autoStart?: boolean;
   onActive: (active: boolean) => void;
   onSpeaker: (code: string) => void;
   onMessage: (message: Message) => void;
 };
 
-async function postVoice(sessionId: string, run: Run, action: string, payload: object = {}, keepalive = false) {
-  const response = await fetch("/api/meetings/voice", {
-    method: "POST", headers: { "Content-Type": "application/json" }, keepalive,
-    body: JSON.stringify({ sessionId, connectionId: run.id, action, ...payload }),
+class VoiceBudgetError extends Error {
+  constructor(readonly budget?: Budget, readonly humanMessage?: Message) { super("The chair can approve more voice budget."); }
+}
+
+function voiceRequest(sessionId: string, connectionId: string, action: string, payload: object, keepalive = false, signal?: AbortSignal) {
+  return fetch("/api/meetings/voice", {
+    method: "POST", headers: { "Content-Type": "application/json" }, keepalive, signal,
+    body: JSON.stringify({ sessionId, connectionId, action, ...payload }),
   });
+}
+
+async function parseResponse(response: Response) {
   const result = await response.json() as Result;
+  if (result.budgetBlocked) throw new VoiceBudgetError(result.budget, result.humanMessage);
   if (!response.ok) throw new Error(result.error ?? "Voice meeting request failed.");
   return result;
 }
 
-function disposeRun(run: Run) {
+async function postVoice(sessionId: string, run: Pick<Run, "id">, action: string, payload: object = {}, keepalive = false) {
+  return parseResponse(await voiceRequest(sessionId, run.id, action, payload, keepalive));
+}
+
+async function* voiceFrames(response: Response): AsyncGenerator<Result> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Agent audio stream is missing.");
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) if (line) yield JSON.parse(line) as Result;
+      if (done) {
+        if (buffer.trim()) yield JSON.parse(buffer) as Result;
+        break;
+      }
+    }
+  } finally { await reader.cancel().catch(() => undefined); }
+}
+
+function disposeRun(run: Run, preserveContext = false) {
   window.clearTimeout(run.timer);
   window.clearInterval(run.silenceTimer);
-  void run.audioContext?.close().catch(() => undefined);
+  run.floor?.abort.abort();
+  if (!preserveContext) void run.audioContext?.close().catch(() => undefined);
   run.playback?.cancel();
   for (const track of run.microphone?.getTracks() ?? []) track.stop();
   run.peer.close();
 }
 
-export default function VoiceMeeting({ sessionId, participants, disabled, onActive, onSpeaker, onMessage }: Props) {
+export default function VoiceMeeting({ sessionId, participants, disabled, autoStart, onActive, onSpeaker, onMessage }: Props) {
   const runRef = useRef<Run | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const recipientRef = useRef("");
+  const autoAttempted = useRef(false);
+  const pendingBudget = useRef<(() => void) | null>(null);
+  const budgetRequest = useRef<{ multiplier: number; id: string } | null>(null);
+  const [budget, setBudget] = useState<Budget>();
+  const [budgetBlocked, setBudgetBlocked] = useState(false);
+  const [budgetSaving, setBudgetSaving] = useState(false);
+  const [budgetFeedback, setBudgetFeedback] = useState("");
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState("");
   const [caption, setCaption] = useState("");
   const [liveText, setLiveText] = useState("");
   const [metrics, setMetrics] = useState<{ response?: number; interrupt?: number }>({});
 
-  async function stop(message = "Voice stopped.") {
+  async function readBudget(connection?: string) {
+    try {
+      const result = await postVoice(sessionId, { id: connection ?? crypto.randomUUID() }, "budget");
+      if (result.budget) setBudget(result.budget);
+    } catch { /* Older deployments and temporary network errors leave the last confirmed budget visible. */ }
+  }
+
+  function waitForApproval(error: VoiceBudgetError, resume: () => void) {
+    if (error.budget) setBudget(error.budget);
+    pendingBudget.current = resume;
+    setBudgetBlocked(true);
+    setStatus("The chair can approve more AI budget to continue.");
+  }
+
+  async function approveBudget(multiplier: number) {
+    if (budgetSaving) return;
+    if (budgetRequest.current?.multiplier !== multiplier) budgetRequest.current = { multiplier, id: crypto.randomUUID() };
+    setBudgetFeedback(""); setBudgetSaving(true);
+    try {
+      const result = await postVoice(sessionId, { id: runRef.current?.id ?? crypto.randomUUID() },
+        "budget-increase", { multiplier, requestId: budgetRequest.current.id });
+      if (result.budget) setBudget(result.budget);
+      budgetRequest.current = null;
+      const resume = pendingBudget.current;
+      pendingBudget.current = null;
+      setBudgetBlocked(false);
+      if (resume) resume();
+    } catch (error) {
+      setBudgetFeedback(error instanceof Error ? error.message : "The budget increase could not be confirmed.");
+    } finally { setBudgetSaving(false); }
+  }
+
+  async function stop(message = "Voice stopped.", preserveContext = false) {
     const run = runRef.current;
     if (!run) return;
     runRef.current = null;
-    disposeRun(run);
+    disposeRun(run, preserveContext);
     setCaption(""); setLiveText(""); setStatus(message); onSpeaker("");
     try {
       const result = await postVoice(sessionId, run, "stop", {}, true);
@@ -130,29 +226,45 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
     });
   }
 
-  async function respond(run: Run, floor: NonNullable<Run["floor"]>, content: string, uncertain: boolean) {
+  async function respond(run: Run, floor: Floor, content: string, uncertain: boolean, recorded = false) {
     const isCurrent = () => runRef.current === run && run.floor === floor;
+    floor.responding = true;
     try {
       await floor.ready;
-      if (!isCurrent()) return;
-      const human = await postVoice(sessionId, run, "human", {
-        eventId: floor.eventId, content, uncertain, recipient: recipientRef.current || undefined,
-      });
-      if (human.message && runRef.current === run) onMessage(human.message);
       if (!isCurrent()) return;
       setLiveText(""); setStatus("Agents are considering the question…"); onSpeaker("");
       let measureAt = floor.endedAt;
       for (let attempt = 0; attempt < 3 && isCurrent(); attempt++) {
-        const turn = await postVoice(sessionId, run, "next", { eventId: floor.eventId });
+        const response = await voiceRequest(sessionId, run.id, recorded ? "next" : "human", {
+          eventId: floor.eventId, stream: true,
+          ...(recorded ? {} : { reply: true, content, uncertain, recipient: recipientRef.current || undefined }),
+        }, false, floor.abort.signal);
+        if (response.ok || response.status === 402) recorded = true;
+        let turnId: string | undefined;
+        let more = false;
+        if (response.ok && response.headers.get("content-type")?.includes("application/x-ndjson")) {
+          for await (const frame of voiceFrames(response)) {
+            if (!isCurrent()) return;
+            if (frame.humanMessage) onMessage(frame.humanMessage);
+            if (frame.error) throw new Error(frame.error);
+            if (frame.audio && !await play(run, frame, measureAt)) return;
+            if (frame.audio) measureAt = undefined;
+            if (frame.turnId) turnId = frame.turnId;
+          }
+        } else {
+          const turn = await parseResponse(response);
+          if (turn.humanMessage && isCurrent()) onMessage(turn.humanMessage);
+          turnId = turn.turnId;
+          more = Boolean(turn.continue);
+          if (turn.audio && !await play(run, turn, measureAt)) return;
+          if (turn.audio) measureAt = undefined;
+        }
         if (!isCurrent()) return;
-        if (!turn.turnId) {
-          if (turn.continue) continue;
+        if (!turnId) {
+          if (more) continue;
           break;
         }
-        const heard = await play(run, turn, measureAt);
-        measureAt = undefined;
-        if (!heard || !isCurrent()) return;
-        const delivered = await postVoice(sessionId, run, "delivered", { eventId: turn.turnId });
+        const delivered = await postVoice(sessionId, run, "delivered", { eventId: turnId });
         if (delivered.message && runRef.current === run) onMessage(delivered.message);
         if (!isCurrent()) return;
         onSpeaker("");
@@ -160,18 +272,32 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
       }
       if (isCurrent()) setStatus("Listening for the chair…");
     } catch (error) {
-      if (isCurrent()) void stop(error instanceof Error ? error.message : "Voice response failed.");
+      if (!isCurrent()) return;
+      if (error instanceof VoiceBudgetError) {
+        if (error.humanMessage) onMessage(error.humanMessage);
+        waitForApproval(error, () => { if (isCurrent()) void respond(run, floor, content, uncertain, recorded); });
+      } else {
+        setStatus(error instanceof Error ? error.message : "Voice response failed. Try another question.");
+        onSpeaker("");
+      }
+    } finally {
+      floor.responding = false;
+      if (isCurrent()) void readBudget(run.id);
     }
   }
 
-  async function start() {
-    if (runRef.current || active || disabled) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || typeof AudioContext === "undefined") {
-      setStatus("Voice requires a supported browser and a secure connection.");
+  async function start(preparedContext?: AudioContext) {
+    if (runRef.current || disabled) {
+      void preparedContext?.close().catch(() => undefined);
       return;
     }
-    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [] };
-    const audioContext = new AudioContext();
+    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || typeof AudioContext === "undefined") {
+      setStatus("Voice requires a supported browser and a secure connection.");
+      void preparedContext?.close().catch(() => undefined);
+      return;
+    }
+    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [], transcripts: new Map() };
+    const audioContext = preparedContext ?? new AudioContext();
     run.audioContext = audioContext;
     void audioContext.resume().catch(() => undefined);
     runRef.current = run;
@@ -191,6 +317,22 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
       audioContext.createMediaStreamSource(microphone).connect(analyser);
       const waveform = new Float32Array(analyser.fftSize);
       let loudSamples = 0;
+      function commit(floor: Floor, final: boolean, now: number) {
+        const chunk = { floor, final, id: `commit-${floor.eventId}-${floor.chunks.length}` };
+        floor.chunks.push(chunk);
+        floor.lastCommitAt = now;
+        run.committing.push(chunk);
+        channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: chunk.id }));
+      }
+
+      function finishFloor(floor: Floor) {
+        if (floor.finalized || !floor.chunks.at(-1)?.final || !floor.chunks.every((chunk) => chunk.done)) return;
+        floor.finalized = true;
+        const transcript = floor.chunks.map((chunk) => chunk.text).filter(Boolean).join(" ").trim();
+        if (transcript) void respond(run, floor, transcript, floor.chunks.some((chunk) => chunk.uncertain));
+        else { setLiveText(""); setStatus("No speech was transcribed. Please repeat."); onSpeaker(""); }
+      }
+
       run.silenceTimer = window.setInterval(() => {
         if (runRef.current !== run || audioContext.state !== "running" || channel.readyState !== "open") return;
         analyser.getFloatTimeDomainData(waveform);
@@ -205,20 +347,25 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
             run.playback.cancel();
             setMetrics((prior) => ({ ...prior, interrupt: Math.round(performance.now() - started) }));
           }
+          floor?.abort.abort();
+          pendingBudget.current = null;
           const eventId = crypto.randomUUID();
           const ready = postVoice(sessionId, run, "speech", { eventId, sequence: ++run.sequence });
-          run.floor = { eventId, ready };
+          run.floor = { eventId, ready, chunks: [], lastCommitAt: now, abort: new AbortController() };
           void ready.then((result) => {
             if (result.message && runRef.current === run) onMessage(result.message);
           }).catch(() => {
             if (runRef.current === run && run.floor?.eventId === eventId) void stop("Voice state changed. Start voice to reconnect.");
           });
           setCaption(""); setLiveText(""); setStatus("Chair speaking…"); onSpeaker("CEO");
-        } else if (floor && floor.endedAt === undefined && now - run.lastLoudAt >= 700) {
-          // Local turn detection keeps working when the WebRTC sender suppresses silence.
-          floor.endedAt = run.lastLoudAt;
-          run.committing.push(floor);
-          channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: "commit-" + floor.eventId }));
+        } else if (floor && floor.endedAt === undefined) {
+          const silence = now - run.lastLoudAt;
+          if (silence >= 520) {
+            floor.endedAt = run.lastLoudAt;
+            commit(floor, true, now);
+          } else if ((silence >= 120 && now - floor.lastCommitAt >= 2_500) || now - floor.lastCommitAt >= 6_000) {
+            commit(floor, false, now);
+          }
         }
       }, 50);
       channel.onopen = () => { if (runRef.current === run) setStatus("Listening for the chair…"); };
@@ -235,33 +382,32 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
           const floor = run.floor;
           if (event.type === "input_audio_buffer.committed") {
             const committed = run.committing.shift();
-            if (committed) committed.providerId = event.item_id;
+            if (committed) run.transcripts.set(event.item_id, committed);
             return;
           }
           if (event.type === "error") {
             if (event.error?.code === "input_audio_buffer_commit_empty") {
-              run.committing = run.committing.filter((pending) => event.error.event_id !== "commit-" + pending.eventId);
-              if (floor && event.error.event_id === "commit-" + floor.eventId) {
-                setLiveText(""); setStatus("No speech was transcribed. Please repeat."); onSpeaker("");
-              }
+              const empty = run.committing.find((pending) => event.error.event_id === pending.id);
+              run.committing = run.committing.filter((pending) => pending !== empty);
+              if (empty && empty.floor === floor) { empty.done = true; finishFloor(empty.floor); }
               return;
             }
             void stop("OpenAI Realtime disconnected. Start voice to reconnect.");
             return;
           }
-          if (!floor || floor.providerId !== event.item_id) return;
+          const chunk = run.transcripts.get(event.item_id);
+          if (!floor || !chunk) return;
+          if (chunk.floor !== floor) { run.transcripts.delete(event.item_id); return; }
           if (event.type === "conversation.item.input_audio_transcription.delta") {
             setLiveText((text) => (text + String(event.delta ?? "")).slice(0, 4000));
           }
-          if (event.type === "conversation.item.input_audio_transcription.failed") {
-            setLiveText(""); setStatus("Speech could not be transcribed. Please repeat."); onSpeaker("");
-          }
-          if (event.type === "conversation.item.input_audio_transcription.completed" && !floor.finalized) {
-            floor.finalized = true;
-            const transcript = String(event.transcript ?? "").trim();
-            const uncertain = Array.isArray(event.logprobs) && event.logprobs.some((token: { logprob?: number }) => (token.logprob ?? 0) < -1.5);
-            if (transcript) void respond(run, floor, transcript, uncertain);
-            else { setLiveText(""); setStatus("No speech was transcribed. Please repeat."); onSpeaker(""); }
+          if (event.type === "conversation.item.input_audio_transcription.failed" || event.type === "conversation.item.input_audio_transcription.completed") {
+            run.transcripts.delete(event.item_id);
+            chunk.done = true;
+            chunk.text = String(event.transcript ?? "").trim();
+            chunk.uncertain = event.type.endsWith(".failed")
+              || (Array.isArray(event.logprobs) && event.logprobs.some((token: { logprob?: number }) => (token.logprob ?? 0) < -1.5));
+            finishFloor(floor);
           }
         } catch { void stop("Invalid Realtime event. Start voice to reconnect."); }
       };
@@ -272,9 +418,27 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
       if (runRef.current !== run) { void postVoice(sessionId, run, "stop", {}, true).catch(() => undefined); return; }
       if (!result.sdp) throw new Error("Realtime returned no WebRTC answer.");
       await run.peer.setRemoteDescription({ type: "answer", sdp: result.sdp });
-      if (runRef.current === run) run.timer = window.setTimeout(() => void stop("Voice time limit reached. Start voice to reconnect."), 4.5 * 60_000);
+      if (runRef.current === run) {
+        void readBudget(run.id);
+        const renew = async () => {
+          if (runRef.current !== run) return;
+          if (run.playback || run.floor?.responding || (run.floor && run.floor.endedAt === undefined)) {
+            run.timer = window.setTimeout(() => void renew(), 900);
+            return;
+          }
+          const context = run.audioContext;
+          await stop("Renewing the voice connection…", Boolean(context));
+          void start(context);
+        };
+        run.timer = window.setTimeout(() => void renew(), connectionMs);
+      }
     } catch (error) {
       if (runRef.current === run) {
+        if (error instanceof VoiceBudgetError) {
+          await stop("The voice connection needs more AI budget.");
+          waitForApproval(error, () => void start());
+          return;
+        }
         const message = error instanceof DOMException && error.name === "NotAllowedError"
           ? "Microphone permission denied. Allow microphone access or use the text meeting."
           : error instanceof Error ? error.message : "Voice could not start.";
@@ -283,11 +447,40 @@ export default function VoiceMeeting({ sessionId, participants, disabled, onActi
     }
   }
 
+  useEffect(() => {
+    if (!autoStart || autoAttempted.current || disabled) return;
+    const timer = window.setTimeout(() => {
+      autoAttempted.current = true;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("voiceStart");
+      window.history.replaceState(window.history.state, "", url);
+      const context = takeVoiceEntry(sessionId);
+      if (context) void start(context);
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // The automatic start applies only to the initial authorized entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, disabled, sessionId]);
+
+  const remaining = budget ? Math.min(budget.cap, budget.ceiling) - budget.used : Infinity;
+  const budgetLow = remaining <= Math.max(0.18, (budget?.cap ?? 0) * 0.2);
   return <section aria-label="Voice meeting">
+    {budget && (budgetLow || budgetBlocked) ? createPortal(<aside className={styles.voiceBudgetWarning} aria-label="Voice AI budget">
+      <strong>{budgetBlocked ? "Voice budget needs approval" : "Voice budget is low"}</strong>
+      <p>{formatUsd.format(Math.max(0, remaining))} remaining</p>
+      {budgetOptions.map((multiplier) => {
+        const increase = Math.round(multiplier * budget.initial * 100) / 100;
+        return <button key={multiplier} className="secondary-button" type="button"
+          disabled={budgetSaving || increase <= 0 || budget.cap + increase > budget.ceiling + 0.000001}
+          onClick={() => void approveBudget(multiplier)}>Approve +{formatUsd.format(increase)}</button>;
+      })}
+      <p role="status">{budgetFeedback || (budget.cap >= budget.ceiling ? "The workspace AI limit has been reached." : "")}</p>
+    </aside>, document.body) : null}
+
     <audio ref={audioRef} preload="none" />
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
       <button type="button" className="secondary-button" disabled={disabled && !active}
-        onClick={() => active ? void stop() : void start()}>
+        onClick={() => { pendingBudget.current = null; setBudgetBlocked(false); return active ? void stop() : void start(); }}>
         {active ? "Stop voice" : "Start voice"}
       </button>
       {active ? <label>Address <select defaultValue="" onChange={(event) => { recipientRef.current = event.target.value; }}>
