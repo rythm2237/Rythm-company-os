@@ -18,14 +18,18 @@ export function planContext(input: {
   layers: ContextLayer[];
   maxCharacters?: number;
 }): ContextPlan {
-  const maxCharacters = Math.max(4000, input.maxCharacters ?? (input.intelligence.complexity === "high" ? 80000 : input.intelligence.complexity === "medium" ? 48000 : 24000));
+  const maxCharacters = input.maxCharacters ?? (input.intelligence.complexity === "high" ? 80000 : input.intelligence.complexity === "medium" ? 48000 : 24000);
+  if (!Number.isSafeInteger(maxCharacters) || maxCharacters <= 0) throw new RangeError("INVALID_CONTEXT_BUDGET");
+  const requiredKinds = new Set<ContextLayer["kind"]>(["global_policy", "agent_instruction", "tenant_context"]);
   const ordered = [...input.layers]
     .filter((layer) => layer.content.trim())
     .sort((a, b) => b.priority - a.priority);
-  const selected: ContextLayer[] = [];
-  let used = 0;
+  // Reserve trusted instructions and tenant state before allocating optional context.
+  const selected = ordered.filter((layer) => requiredKinds.has(layer.kind));
+  let used = selected.reduce((total, layer) => total + layer.content.length, 0);
+  if (used > maxCharacters) throw new RangeError("REQUIRED_CONTEXT_EXCEEDS_BUDGET");
   let truncated = false;
-  for (const layer of ordered) {
+  for (const layer of ordered.filter((item) => !requiredKinds.has(item.kind))) {
     const remaining = maxCharacters - used;
     if (remaining <= 0) { truncated = true; break; }
     if (layer.content.length <= remaining) {
@@ -34,8 +38,11 @@ export function planContext(input: {
       continue;
     }
     if (remaining >= 1000) {
-      selected.push({ ...layer, content: layer.content.slice(0, remaining) });
-      used += remaining;
+      const content = layer.kind === "conversation"
+        ? layer.content.slice(-remaining)
+        : layer.content.slice(0, remaining);
+      selected.push({ ...layer, content });
+      used += content.length;
     }
     truncated = true;
     break;
