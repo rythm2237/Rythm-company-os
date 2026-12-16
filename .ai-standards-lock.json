@@ -1,0 +1,46 @@
+{
+  "source": "authorized private standards repository (configured outside this public repository)",
+  "commit": "9474b7d2a5f6da82159038ab27d141a898bd8b65",
+  "bundle_version": "1.6.0",
+  "skills": [
+    {
+      "name": "context-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "loop-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "harness-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "agent-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "memory-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "evaluation-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "ai-security-engineering",
+      "version": "1.0"
+    },
+    {
+      "name": "ai-reliability-engineering",
+      "version": "1.0"
+    }
+  ],
+  "verification_mode": "external-private-checkout",
+  "manifest_sha256": "89fda431005f6d57987a4893a5fd3bb096f0f1983f3399c8ca6d501f41e68a48",
+  "version_sha256": "cb1d9a30bc4ab8a397f39b7d786bb82aca0b816077eefc35d7c822017d75f6a5",
+  "approved_skill_file_count": 37,
+  "approved_skill_tree_sha256": "acaacc2372410167a21a8eb63b06a1f8b864bd5ac91733ef1914bc9757a8e193",
+  "files": {},
+  "installed": false
+}
