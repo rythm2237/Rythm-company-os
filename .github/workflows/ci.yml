@@ -76,6 +76,8 @@ jobs:
       - run: npm run test:phase5:gtm-benchmark
       - run: npm run test:phase5:agency-specialist
       - run: npm run test:ai-workspace
+      - name: Context assembly and history regression
+        run: node --experimental-strip-types --test scripts/validate-context-history.mjs
       - run: npm run test:seo-answer-benchmark
       - run: npm run test:seo-authority
       - run: npm run test:seo-community
