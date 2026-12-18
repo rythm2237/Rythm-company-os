@@ -56,3 +56,13 @@ export function reviewMeetingEvidence(
     claims:checked,unsupported_claims:unsupported+(checked.length===0?1:0),
   };
 }
+
+// A list of valid references alone cannot authorize an uncited spoken suffix.
+export function reviewSpokenEvidence(
+  speech: string,
+  claims: { claim: string; source_document_id: string; source_excerpt: string }[],
+  documents: MeetingSourceDocument[],
+) {
+  const covered = claims.length <= 6 && claims.map(item => item.claim.trim()).join(" ") === speech;
+  return reviewMeetingEvidence({ evidence_claims: covered ? claims : [] }, documents);
+}

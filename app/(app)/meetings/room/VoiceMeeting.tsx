@@ -1,5 +1,6 @@
 "use client";
 
+import { createPlayout } from "@/lib/meetings/voice-playout";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { takeVoiceEntry } from "./MeetingEntryButton";
@@ -21,6 +22,8 @@ type Message = {
 };
 
 type Result = {
+  pcm?: string;
+  pcmEnd?: boolean;
   error?: string;
   budget?: Budget;
   budgetBlocked?: boolean;
@@ -140,7 +143,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const [status, setStatus] = useState("");
   const [caption, setCaption] = useState("");
   const [liveText, setLiveText] = useState("");
-  const [metrics, setMetrics] = useState<{ response?: number; interrupt?: number }>({});
+  const [metrics, setMetrics] = useState<{ scheduled?: number; response?: number; interrupt?: number }>({});
 
   async function readBudget(connection?: string) {
     try {
@@ -228,7 +231,11 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
 
   async function respond(run: Run, floor: Floor, content: string, uncertain: boolean, recorded = false) {
     const isCurrent = () => runRef.current === run && run.floor === floor;
+    if (!isCurrent() || floor.responding) return;
     floor.responding = true;
+    const progress = window.setTimeout(() => {
+      if (isCurrent() && !run.playback) setStatus("Still waiting for the response…");
+    }, 3500);
     try {
       await floor.ready;
       if (!isCurrent()) return;
@@ -236,24 +243,56 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       let measureAt = floor.endedAt;
       for (let attempt = 0; attempt < 3 && isCurrent(); attempt++) {
         const response = await voiceRequest(sessionId, run.id, recorded ? "next" : "human", {
-          eventId: floor.eventId, stream: true,
+          eventId: floor.eventId, stream: true, pcm: run.audioContext?.state === "running",
           ...(recorded ? {} : { reply: true, content, uncertain, recipient: recipientRef.current || undefined }),
         }, false, floor.abort.signal);
         if (response.ok || response.status === 402) recorded = true;
         let turnId: string | undefined;
         let more = false;
         if (response.ok && response.headers.get("content-type")?.includes("application/x-ndjson")) {
-          for await (const frame of voiceFrames(response)) {
-            if (!isCurrent()) return;
-            if (frame.humanMessage) onMessage(frame.humanMessage);
-            if (frame.error) throw new Error(frame.error);
-            if (frame.audio && !await play(run, frame, measureAt)) return;
-            if (frame.audio) measureAt = undefined;
-            if (frame.turnId) turnId = frame.turnId;
+          let queue: ReturnType<typeof createPlayout> | undefined;
+          try {
+            for await (const frame of voiceFrames(response)) {
+              if (!isCurrent()) return;
+              if (frame.humanMessage) onMessage(frame.humanMessage);
+              if (frame.error) throw new Error(frame.error);
+              if (frame.pcm) {
+                if (!run.audioContext || turnId) throw new Error("Unexpected audio");
+                if (!queue) {
+                  queue = createPlayout(run.audioContext);
+                  run.playback = queue;
+                  onSpeaker(frame.speakerCode ?? "");
+                  setStatus(frame.speaker + " is speaking");
+                  setCaption(frame.content ?? "");
+                  if (measureAt !== undefined) {
+                    const delay = Math.round(performance.now() - measureAt);
+                    setMetrics(prior => ({ ...prior, scheduled: delay }));
+                    measureAt = undefined;
+                  }
+                }
+                queue.push(frame.pcm);
+                continue;
+              }
+              if (frame.pcmEnd) {
+                if (!queue || !await queue.drain() || !isCurrent()) return;
+                run.playback = undefined;
+                queue = undefined;
+                continue;
+              }
+              if (queue || turnId) throw new Error("Invalid audio sequence");
+              if (frame.audio && !await play(run, frame, measureAt)) return;
+              if (frame.audio) measureAt = undefined;
+              if (frame.turnId) turnId = frame.turnId;
+            }
+            if (queue || !turnId) throw new Error("Incomplete audio. Continue in text.");
+          } finally {
+            queue?.cancel();
+            if (queue && run.playback === queue) run.playback = undefined;
           }
         } else {
           const turn = await parseResponse(response);
-          if (turn.humanMessage && isCurrent()) onMessage(turn.humanMessage);
+          if (!isCurrent()) return;
+          if (turn.humanMessage) onMessage(turn.humanMessage);
           turnId = turn.turnId;
           more = Boolean(turn.continue);
           if (turn.audio && !await play(run, turn, measureAt)) return;
@@ -281,6 +320,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         onSpeaker("");
       }
     } finally {
+      window.clearTimeout(progress);
       floor.responding = false;
       if (isCurrent()) void readBudget(run.id);
     }
@@ -491,7 +531,8 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     </div>
     <p role="status">{status}</p>
     {liveText || caption ? <p>{liveText || caption}</p> : null}
-    {metrics.response != null || metrics.interrupt != null ? <small>
+    {metrics.scheduled != null || metrics.response != null || metrics.interrupt != null ? <small>
+      {metrics.scheduled != null ? `First PCM queued: ${metrics.scheduled} ms. ` : ""}
       {metrics.response != null ? `End of speech to browser playback: ${metrics.response} ms. ` : ""}
       {metrics.interrupt != null ? `Speech detection event to playback stop: ${metrics.interrupt} ms.` : ""}
     </small> : null}
