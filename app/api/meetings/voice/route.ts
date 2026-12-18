@@ -1,7 +1,8 @@
+import { pcmFrames } from "@/lib/meetings/voice-pcm";
 import { streamVoiceAudio } from "@/lib/meetings/voice-audio-stream";
 import { voiceConnectionAllowance as connectionAllowance, voiceSpeechAllowance as speechAllowance, voiceTextAllowance as textAllowance } from "@/lib/meetings/meeting-cost";
 import { readMeetingFindings } from "@/lib/meetings/discovery";
-import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
+import { reviewSpokenEvidence } from "@/lib/meetings/evidence-quality";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { executeAiRequest } from "@/lib/ai/request-gateway";
@@ -10,7 +11,7 @@ import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-
 import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
-import { connectVoiceTranscription, disconnectVoiceTranscription, synthesizeVoice } from "@/lib/meetings/voice-openai";
+import { connectVoiceTranscription, disconnectVoiceTranscription, openVoicePcm, synthesizeVoice } from "@/lib/meetings/voice-openai";
 import { addressedAgent, clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, parseVoiceReply, requiresVoiceClarification, voiceReplySchema, voiceForAgent, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
@@ -195,7 +196,7 @@ export async function POST(request: Request) {
     const prepared = await step("prepare", { eventId: turnId, content, clarify });
     if (prepared.error) return fail(prepared.error);
     phase = "speech synthesis";
-    const audio = await synthesizeVoice(speech, voiceForAgent(agent), user.id);
+    const audio = await synthesizeVoice(speech, voiceForAgent(agent), user.id, request.signal);
     return turnJson({ turnId, audio, speaker: agent.display_name ?? agent.name, speakerCode: agent.agent_code, content });
   };
   try {
@@ -253,7 +254,7 @@ export async function POST(request: Request) {
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
         "Return only JSON with kind (response, clarify, or pass), speech (at most 550 characters), references (up to six input reference IDs), and evidence_claims.",
-        "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt. Copy a short exact, contiguous substring of the cited input text, preserving its words. Use an empty array for questions and proposals without factual claims.",
+        "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt. Copy a short exact, contiguous substring of the cited input text, preserving its words. For a response, concatenate claims in speech order separated by spaces. Use clarify for questions. Pass if evidence conflicts or is missing.",
         "Speak directly to the chair as a colleague around a table. Start with the point, vary your phrasing, and avoid formal introductions, recital of the agenda, and handoffs to another speaker.",
         "This is spoken discussion. State what is a fact, assumption, proposal, or unresolved disagreement in plain language. No approval or external action is authorized.",
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
@@ -288,11 +289,13 @@ export async function POST(request: Request) {
       ...evidence.map((doc) => ({ id: doc.ref, summary: doc.text })),
       ...findings.map((item) => ({ id: item.ref, summary: item.text })),
     ];
-    const validate = (answer: ReturnType<typeof parseVoiceReply>) => answer.kind === "response" && answer.claims.length
-      ? reviewMeetingEvidence({ evidence_claims: answer.claims }, documents)
+    const validate = (answer: ReturnType<typeof parseVoiceReply>) => answer.kind === "response"
+      ? reviewSpokenEvidence(answer.speech, answer.claims, documents)
       : null;
     const allowed = new Set(references.keys());
+    request.signal.throwIfAborted();
     const initial = await getReply();
+    request.signal.throwIfAborted();
     phase = "response validation";
     let answer = parseVoiceReply(initial.outputText, allowed);
     const review = validate(answer);
@@ -305,8 +308,10 @@ export async function POST(request: Request) {
         .eq("session_id", sessionId).eq("organization_id", organizationId).eq("chair_id", user.id)
         .eq("connection_id", connectionId).eq("turn_id", turnId).gt("expires_at", new Date().toISOString()).maybeSingle();
       if (!currentTurn) return fail("Voice turn expired or changed.");
-      const repaired = await getReply(`Use exact supporting excerpts for every fact. Previous checks failed (${problems}). Rewrite the reply using verified facts only, or ask a focused question.`);
+      request.signal.throwIfAborted();
+      const repaired = await getReply(`Use exact supporting excerpts for every fact. Previous checks failed (${problems || "missing claims or incomplete coverage"}). Rewrite the reply using verified facts only, or ask a focused question.`);
       answer = parseVoiceReply(repaired.outputText, allowed);
+      request.signal.throwIfAborted();
       if (validate(answer)?.human_review_required) {
         const question = clarifyVoiceSpeech(session.language, chair.content);
         return await sendSpeech(question, question, true);
@@ -320,8 +325,12 @@ export async function POST(request: Request) {
       const cited = [...new Set(ids)].map((ref) => references.get(ref)).join("; ");
       return speech + (cited ? `\n[Sources: ${cited}]` : "");
     };
+    if (answer.kind === "clarify") {
+      const question = clarifyVoiceSpeech(session.language, chair.content);
+      return await sendSpeech(question, question, true);
+    }
     const content = withSources(answer.speech, answer.references);
-    if (!streaming || answer.kind === "clarify") return await sendSpeech(answer.speech, content, answer.kind === "clarify");
+    if (!streaming) return await sendSpeech(answer.speech, content, false);
 
     const opening = answer;
     const speaker = agent.display_name ?? agent.name;
@@ -330,6 +339,10 @@ export async function POST(request: Request) {
     if (prepared.error) return fail(prepared.error);
     return streamVoiceAudio({
       turnId, participant: { speaker, speakerCode: agent.agent_code }, humanMessage,
+      signal: request.signal,
+      pcm: body.pcm === true ? async function* (speech, signal) {
+        yield* pcmFrames(await openVoicePcm(speech, voice, user.id, signal), signal);
+      } : undefined,
       opening: opening.speech,
       continuation: async () => {
         if (repairedOpening) return null;

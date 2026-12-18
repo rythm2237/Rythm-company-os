@@ -36,13 +36,24 @@ export async function disconnectVoiceTranscription(callId: string, chair: string
   }).catch(() => undefined);
 }
 
-export async function synthesizeVoice(speech: string, voice: string, chair: string, signal?: AbortSignal) {
+async function requestSpeech(format: "mp3" | "pcm", speech: string, voice: string, chair: string, signal?: AbortSignal) {
   const response = await fetch(`${endpoint}/audio/speech`, {
     method: "POST", redirect: "error", headers: { ...headers(chair), "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: "mp3", instructions: "Speak briefly and naturally, as a colleague seated in a live meeting. Use a conversational pace and avoid a formal announcer tone." }),
+    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: format, instructions: "Speak briefly and naturally, as a colleague seated in a live meeting. Use a conversational pace and avoid a formal announcer tone." }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Voice synthesis failed.");
+  return response;
+}
+
+export async function openVoicePcm(speech: string, voice: string, chair: string, signal: AbortSignal) {
+  const response = await requestSpeech("pcm", speech, voice, chair, signal);
+  if (!response.body) throw new Error("Missing speech stream");
+  return response.body;
+}
+
+export async function synthesizeVoice(speech: string, voice: string, chair: string, signal?: AbortSignal) {
+  const response = await requestSpeech("mp3", speech, voice, chair, signal);
   const audio = Buffer.from(await response.arrayBuffer());
   if (!audio.length || audio.length > 1_000_000) throw new Error("Voice synthesis returned invalid audio.");
   return audio.toString("base64");
