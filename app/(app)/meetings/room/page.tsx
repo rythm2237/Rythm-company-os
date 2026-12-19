@@ -157,7 +157,7 @@ export default async function Boardroom({searchParams}:Props){
         <div>
           <label style={{display:"flex",alignItems:"center",gap:8}} htmlFor="meeting-mode-voice"><input style={{width:"auto"}} id="meeting-mode-voice" type="radio" name="meetingMode" value="voice" disabled={!voiceAvailable}/> Voice meeting</label>
           <p>Estimated budget use {usd(costs.voiceEstimate)} · one connection of up to {voiceSessionMinutes} minutes and three agent replies.</p>
-          {voiceAvailable ? <p>Uses your microphone after you select Start voice.</p> : <p>Voice is unavailable for this meeting. The pilot requires an eligible project, three authorized agents and sufficient budget.</p>}
+          {voiceAvailable ? <p>Uses your microphone after you select Start voice.</p> : <p>Voice unavailable. {!meeting.project_id || session.project_id!==meeting.project_id ? "Choose a project when creating the meeting." : !meeting.human_join_allowed ? "Choose live chair participation." : !voicePilotEnabled(organizationId,user.id,session.id) ? "The voice pilot is not enabled for this account, room or environment." : "Check the three authorized agents, budget, research settings and service availability."}</p>}
         </div>
       </fieldset>
       <p id="meeting-cost-note">Estimates in USD. Voice reserves {usd(voiceConnectionAllowance)} per connection and additional budget for each reply. Additional turns and summaries can increase usage. Meeting budget cap {usd(Number(session.budget_cap_usd))}.</p>

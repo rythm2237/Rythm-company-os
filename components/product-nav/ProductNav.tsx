@@ -15,6 +15,7 @@ const groups = [
     { label: "Projects", href: "/projects", icon: "◇" },
     { label: "Customers", href: "/crm", icon: "♧" },
     { label: "Inbox", href: "/inbox", icon: "✉" },
+    { label: "Meetings", href: "/meetings", icon: "◷" },
     { label: "My AI Company", href: "/company", icon: "▣" },
     { label: "Reports", href: "/reports", icon: "▥" },
   ]},
@@ -25,7 +26,7 @@ const groups = [
 const legacySections: Record<string, string[]> = {
   "/home": ["/command-center", "/ai"],
   "/inbox": ["/attention", "/approvals", "/decisions"],
-  "/company": ["/agents", "/studio/agents", "/studio/templates", "/studio/builder", "/meetings", "/company-library"],
+  "/company": ["/agents", "/studio/agents", "/studio/templates", "/studio/builder", "/company-library"],
   "/reports": ["/executive-review", "/finance", "/operations", "/agency/seo", "/evaluations"],
   "/settings": ["/integrations", "/notifications", "/billing"],
 };
@@ -135,7 +136,7 @@ export default function ProductNav({ access, organization }: Props) {
         </div>
       </div>
     </nav>
-    <div className="app-mobile-bottom" aria-label="Mobile workspace navigation">{groups[0].items.filter(item => item.href !== "/reports" && item.href !== "/crm").map(item => <Link key={item.href} href={item.href} aria-current={isRouteActive(pathname, item.href) ? "page" : undefined}><span aria-hidden="true">{item.icon}</span><small>{item.label === "My AI Company" ? "Company" : item.label}</small></Link>)}<Link href="/more" aria-current={["/more", "/settings", "/reports", "/crm"].some(route => pathname === route || pathname.startsWith(`${route}/`)) ? "page" : undefined}><span aria-hidden="true">•••</span><small>More</small></Link></div>
+    <div className="app-mobile-bottom" aria-label="Mobile workspace navigation">{groups[0].items.filter(item => item.href !== "/meetings" && item.href !== "/reports" && item.href !== "/crm").map(item => <Link key={item.href} href={item.href} aria-current={isRouteActive(pathname, item.href) ? "page" : undefined}><span aria-hidden="true">{item.icon}</span><small>{item.label === "My AI Company" ? "Company" : item.label}</small></Link>)}<Link href="/more" aria-current={["/more", "/settings", "/reports", "/crm"].some(route => pathname === route || pathname.startsWith(`${route}/`)) ? "page" : undefined}><span aria-hidden="true">•••</span><small>More</small></Link></div>
     <header className="app-mobile-header"><Link className="product-brand" href="/home" aria-label="RYTHM Home"><RythmBrandLogo variant="primary" /></Link><Button type="button" aria-expanded={mobileOpen} aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><span>Menu</span><i aria-hidden="true" /><i aria-hidden="true" /></Button></header>
   </div>;
 }

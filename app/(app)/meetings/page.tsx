@@ -13,7 +13,7 @@ type MeetingRow={id:string;title:string;purpose:string;status:MeetingStatus;sche
 type AgentRow={id:string;agent_code:string;display_name:string|null;name:string;role_title:string;enabled:boolean};
 type ActionRow={id:string;title:string;status:string;priority:number;due_at:string|null};
 type AuditRow={id:number;actor_type:string;event_type:string;risk_level:string;created_at:string};
-type Props={searchParams:Promise<{meeting?:string;status?:string;message?:string;error?:string}>};
+type Props={searchParams:Promise<{topic?:string;meeting?:string;status?:string;message?:string;error?:string}>};
 
 const statuses=new Set<MeetingStatus>(["draft","scheduled","running","completed","cancelled"]);
 const formatDate=(value:string|null)=>value?new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(value)):"Not set";
@@ -25,6 +25,11 @@ async function ownerContext(){return requireOwnerOrganizationContext();}
 async function createMeeting(formData:FormData){
   "use server";
   const {supabase,user,organizationId}=await ownerContext();
+  const projectId=String(formData.get("projectId")??"").trim()||null;
+  if(projectId){
+    const {data:project}=await supabase.from("projects").select("id").eq("organization_id",organizationId).eq("id",projectId).maybeSingle();
+    if(!project)redirect("/meetings?error=Select%20an%20accessible%20project");
+  }
   const title=String(formData.get("title")??"").trim();
   const purpose=String(formData.get("purpose")??"").trim();
   const decisionQuestion=String(formData.get("decisionQuestion")??"").trim();
@@ -44,9 +49,9 @@ async function createMeeting(formData:FormData){
   if(selected.length!==requestedAgentIds.length||selected.some(a=>!a.enabled||a.agent_code==="T-001"))redirect(`/meetings?error=${encodeURIComponent("Only enabled Boardroom Agents may be selected.")}`);
   if(!selected.some(a=>isMeetingSynthesizer(a)))redirect(`/meetings?error=${encodeURIComponent("An Executive Orchestrator or Strategy Director is required for governed synthesis.")}`);
   const status:MeetingStatus=launchMode==="now"?"draft":"scheduled";
-  const {data:meeting,error:meetingError}=await supabase.from("meetings").insert({organization_id:organizationId,title,purpose,status,scheduled_for:launchMode==="schedule"?scheduled!.toISOString():null,agenda,human_join_allowed:chairMode==="live",created_by_user_id:user.id}).select("id").single();
+  const {data:meeting,error:meetingError}=await supabase.from("meetings").insert({organization_id:organizationId,project_id:projectId,title,purpose,status,scheduled_for:launchMode==="schedule"?scheduled!.toISOString():null,agenda,human_join_allowed:chairMode==="live",created_by_user_id:user.id}).select("id").single();
   if(meetingError||!meeting)redirect(`/meetings?error=${encodeURIComponent(meetingError?.message??"Meeting could not be created.")}`);
-  const {data:session,error:sessionError}=await supabase.from("meeting_agent_sessions").insert({organization_id:organizationId,meeting_id:meeting.id,status:"ready",decision_question:decisionQuestion,language,max_rounds:rounds,budget_cap_usd:budget,external_research_allowed:false}).select("id").single();
+  const {data:session,error:sessionError}=await supabase.from("meeting_agent_sessions").insert({organization_id:organizationId,project_id:projectId,meeting_id:meeting.id,status:"ready",decision_question:decisionQuestion,language,max_rounds:rounds,budget_cap_usd:budget,external_research_allowed:false}).select("id").single();
   if(sessionError||!session){await supabase.from("meetings").delete().eq("id",meeting.id).eq("organization_id",organizationId);redirect(`/meetings?error=${encodeURIComponent("Governed Agent session could not be prepared.")}`);}
   const ordered=[...selected].sort((a,b)=>requestedAgentIds.indexOf(a.id)-requestedAgentIds.indexOf(b.id));
   const {error:participantError}=await supabase.from("meeting_agent_participants").insert(ordered.map((a,index)=>({session_id:session.id,organization_id:organizationId,agent_id:a.id,seat_order:index+1,session_role:a.id===selectMeetingSynthesizer(selected)?.id?"synthesizer":"advisor",explicitly_authorized_by_ceo:true})));
@@ -89,12 +94,37 @@ export default async function MeetingEnginePage({searchParams}:Props){
   const audit=selected?((await supabase.from("audit_events").select("id,actor_type,event_type,risk_level,created_at").eq("organization_id",organizationId).eq("object_type","meeting").eq("object_id",selected.id).order("created_at",{ascending:false}).limit(25)).data??[]) as AuditRow[]:[];
   const latestSession=selected?(await supabase.from("meeting_agent_sessions").select("id,status").eq("organization_id",organizationId).eq("meeting_id",selected.id).order("created_at",{ascending:false}).limit(1).maybeSingle()).data:null;
   const canStart=selected?.status==="draft"||selected?.status==="scheduled";const canComplete=selected?.status==="running";const canCancel=Boolean(selected&&selected.status!=="completed"&&selected.status!=="cancelled");
+  const [questions,decisions,projects,upcoming]=await Promise.all([
+    supabase.from("project_clarification_requests").select("id,question,reason,project_id").eq("organization_id",organizationId).eq("status","open").order("created_at",{ascending:false}).limit(20),
+    supabase.from("decisions").select("id,title,status,project_id").eq("organization_id",organizationId).in("status",["draft","review"]).order("created_at",{ascending:false}).limit(20),
+    supabase.from("projects").select("id,name").eq("organization_id",organizationId).order("name"),
+    supabase.from("meetings").select("id,title,status,purpose,agenda").eq("organization_id",organizationId).in("status",["running","scheduled","draft"]).order("created_at",{ascending:false}).limit(20),
+  ]);
+  const topics=[
+    ...(questions.data??[]).map(q=>({id:"q-"+q.id,title:q.question,reason:q.reason||"An open project question needs clarification.",project:q.project_id})),
+    ...(decisions.data??[]).map(d=>({id:"d-"+d.id,title:d.title,reason:d.status==="review"?"A decision is awaiting review.":"A draft decision needs a recommendation.",project:d.project_id})),
+  ];
+  const topic=topics.find(t=>t.id===params.topic);
   return <main className="command-shell">
-    <header className="command-header"><div><p className="eyebrow">RYTHM MEETING ENGINE</p><h1>Boardroom</h1><p className="subtitle">Create a governed decision meeting in one flow, then let the right Agents deliberate under Human CEO authority.</p></div><Link className="secondary-button" href="/command-center">Command Center</Link></header>
+    <header className="command-header"><div><p className="eyebrow">RYTHM MEETING ENGINE</p><h1>Meetings</h1><p className="subtitle">Review open topics, prepare a meeting or return to a room.</p></div><Link className="secondary-button" href="/command-center">Command Center</Link></header>
+    <section className="panel panel-wide" style={{marginBlock:18}}>
+      <div className="panel-heading"><h2>Meeting topics</h2><Link className="primary-link" href="/meetings#prepare">New meeting</Link></div>
+      <p>Open project questions and decisions for review. Choose a topic to edit its agenda, participants and budget.</p>
+      {questions.error||decisions.error||projects.error||upcoming.error?<p role="alert">Some workspace lists could not load. Refresh before creating a duplicate.</p>:null}
+      {!topics.length&&!questions.error&&!decisions.error?<p>No open topics. You can still start a new meeting.</p>:null}
+      {topics.map(t=><details key={t.id} style={{paddingBlock:14,borderBottom:"1px solid #dde3ef"}}>
+        <summary style={{cursor:"pointer"}}><strong>{t.title}</strong> · {projects.data?.find(p=>p.id===t.project)?.name??"Workspace"}</summary>
+        <p>{t.reason}</p><p>Suggested agenda</p><ol><li>Clarify the question and evidence</li><li>Compare options, costs and risks</li><li>Agree next steps and owners</li></ol>
+        <Link className="primary-link" href={"/meetings?topic="+t.id+"#prepare"}>Review settings</Link>
+      </details>)}
+      <h2 style={{marginTop:24}}>Ready and in progress</h2>
+      {!upcoming.data?.length&&!upcoming.error?<p>No active or prepared rooms.</p>:null}
+      {upcoming.data?.map(m=><details key={m.id} style={{paddingBlock:12}}><summary style={{cursor:"pointer"}}>{m.title} · {m.status}</summary><p>{m.purpose}</p><ol>{list(m.agenda).map((line,i)=><li key={i}>{line}</li>)}</ol><Link className="primary-link" href={"/meetings/room?meeting="+m.id}>{m.status==="running"?"Return to room":"Review mode & enter"}</Link></details>)}
+    </section>
     <section className="organization-banner"><div><span>Authority</span><strong>Human CEO / Owner</strong></div><div><span>Governance</span><strong>Template lead synthesis · Human final authority</strong></div><div><span>Execution</span><strong>No external actions by default</strong></div></section>
     {params.message?<p className="form-success">{params.message}</p>:null}{params.error?<p className="form-error">{params.error}</p>:null}
 
-    <section className="panel panel-wide meeting-create-panel" style={{marginTop:18}}><MeetingCreateWizard agents={agents} action={createMeeting}/></section>
+    <section className="panel panel-wide meeting-create-panel" style={{marginTop:18}}><div id="prepare" style={{scrollMarginTop:90}}/><MeetingCreateWizard key={topic?.id??"new"} topic={topic} projects={projects.data??[]} agents={agents} action={createMeeting}/></section>
 
     <section className="panel panel-wide" style={{marginTop:18}}>
       <div className="panel-heading"><div><p className="label">Meeting register</p><h2>Existing meetings</h2></div><span className="pill">{meetings.length} matching</span></div>
