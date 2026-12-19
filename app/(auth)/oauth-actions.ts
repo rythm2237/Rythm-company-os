@@ -29,7 +29,12 @@ export async function signInWithOAuth(formData: FormData) {
   }
 
   const provider = rawProvider as SupportedOAuthProvider;
-  const callbackUrl = new URL("/auth/callback", authCallbackOrigin(process.env, (await headers()).get("host") ?? undefined));
+  const host = (await headers()).get("host")?.toLowerCase();
+  const origin = authCallbackOrigin(process.env, host);
+  if (process.env.VERCEL_ENV === "preview" && host !== new URL(origin).host) {
+    redirect(`${retryPath}&error=${encodeURIComponent("Google sign-in is configured for a different domain. Use email and password on this preview.")}`);
+  }
+  const callbackUrl = new URL("/auth/callback", origin);
   callbackUrl.searchParams.set("next", next);
   callbackUrl.searchParams.set("flow", source === "signup" ? "oauth_signup" : "oauth");
   callbackUrl.searchParams.set("provider", provider);
