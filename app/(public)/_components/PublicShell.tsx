@@ -179,6 +179,7 @@ function PublicShellFrame({ children }: PublicShellProps) {
             ))}
           </nav>
           <div className="marketing-footer-bottom">
+            <Link href="/login?force=1">Sign in with another account</Link>
             <span>© 2026 RYTHM Company OS</span>
             <span>Human authority · governed AI · privacy by design</span>
           </div>
