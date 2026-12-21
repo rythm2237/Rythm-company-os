@@ -10,13 +10,13 @@ function headers(chair: string) {
   };
 }
 
-export async function connectVoiceTranscription(sdp: string, chair: string) {
+export async function connectVoiceTranscription(sdp: string, chair: string, language = "English", participantNames: readonly string[] = []) {
   const body = new FormData();
   body.set("sdp", sdp);
   body.set("session", JSON.stringify({
     type: "transcription",
     audio: { input: {
-      transcription: { model: "gpt-4o-mini-transcribe-2025-12-15" },
+      transcription: { model: "gpt-4o-mini-transcribe-2025-12-15", prompt: `Transcribe spoken words as heard, in their original language. Expected meeting language: ${language.replace(/[^\p{L} -]/gu, "").slice(0,40)}. English and Persian may be spoken. Participant names: ${participantNames.map(name=>name.replace(/[^\p{L} -]/gu, "").slice(0,40)).join(", ").slice(0,160)}. Do not invent missing words.` },
       noise_reduction: { type: "near_field" },
       turn_detection: null,
     } },
@@ -36,13 +36,24 @@ export async function disconnectVoiceTranscription(callId: string, chair: string
   }).catch(() => undefined);
 }
 
-export async function synthesizeVoice(speech: string, voice: string, chair: string) {
+async function requestSpeech(format: "mp3" | "pcm", speech: string, voice: string, chair: string, signal?: AbortSignal, preference = "normal") {
   const response = await fetch(`${endpoint}/audio/speech`, {
     method: "POST", redirect: "error", headers: { ...headers(chair), "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: "mp3" }),
-    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: format, instructions: "Speak naturally as a colleague in a live meeting. Avoid a formal announcer tone. " + (preference === "slow" ? "Speak slowly and clearly, with natural pauses." : "Use conversational pacing.") }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Voice synthesis failed.");
+  return response;
+}
+
+export async function openVoicePcm(speech: string, voice: string, chair: string, signal: AbortSignal, preference = "normal") {
+  const response = await requestSpeech("pcm", speech, voice, chair, signal, preference);
+  if (!response.body) throw new Error("Missing speech stream");
+  return response.body;
+}
+
+export async function synthesizeVoice(speech: string, voice: string, chair: string, signal?: AbortSignal, preference = "normal") {
+  const response = await requestSpeech("mp3", speech, voice, chair, signal, preference);
   const audio = Buffer.from(await response.arrayBuffer());
   if (!audio.length || audio.length > 1_000_000) throw new Error("Voice synthesis returned invalid audio.");
   return audio.toString("base64");

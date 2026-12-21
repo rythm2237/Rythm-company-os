@@ -17,7 +17,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: python3 scripts/check-reference.py --metadata
       - run: npm ci
+      - name: Voice conversation offline regression
+        run: npm run test:voice-conversation
       - run: npm run test:w13
       - run: npm run test:w14
       - run: npm run test:w15

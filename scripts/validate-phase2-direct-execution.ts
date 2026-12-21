@@ -113,7 +113,7 @@ assert.match(projectCompletionUi,/request\((?:`|")\/api\/projects\/completion/);
 const mediaAdapter=readFileSync(MEETING_VOICE_MEDIA_PATH,"utf8");
 assert.match(mediaAdapter,/typeof window !== "undefined"/);
 assert.match(mediaAdapter,/https:\/\/api\.openai\.com\/v1/);
-assert.match(readFileSync("app/api/meetings/voice/route.ts","utf8"),/voicePilotEnabled\(organizationId, user.id\)/);
+assert.match(readFileSync("app/api/meetings/voice/route.ts","utf8"),/voicePilotEnabled\(organizationId, user.id, sessionId\)/);
 
 const directPatterns=[/fetch\s*\(\s*["'`]https:\/\//,/new\s+OpenAI\s*\(/,/api\.anthropic\.com/,/generativelanguage\.googleapis\.com/,/stripePost\s*\(/,/await\s+fetch\s*\(url/];
 const discovered=sourceFiles.filter(path=>{const source=readFileSync(path,"utf8");return directPatterns.some(pattern=>pattern.test(source));}).map(path=>relative(".",path));

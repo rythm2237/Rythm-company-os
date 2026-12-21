@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "prebuild": "node scripts/materialize-donya-bg.mjs && node scripts/materialize-2nya-hero.mjs && npm run test:project-os && npm run test:cockpit && npm run test:project-supervisor && npm run test:connections-phase1 && npm run test:connections-phase2 && npm run test:security-definer && npm run test:tenant-email && npm run test:commercial-funnel && npm run test:commercial-payment && npm run test:integration-availability && npm run test:continuous-program && npm run test:google-provider-repair && npm run test:google-business-quota && npm run test:project-details-ux && npm run test:w02 && npm run test:w13 && npm run test:w14 && npm run test:w15",
+    "prebuild": "node scripts/materialize-donya-bg.mjs && node scripts/materialize-2nya-hero.mjs && npm run test:project-os && npm run test:cockpit && npm run test:project-supervisor && npm run test:connections-phase1 && npm run test:connections-phase2 && npm run test:security-definer && npm run test:tenant-email && npm run test:commercial-funnel && npm run test:commercial-payment && npm run test:integration-availability && npm run test:continuous-program && npm run test:google-provider-repair && npm run test:google-business-quota && npm run test:project-details-ux && npm run test:w02 && npm run test:w13 && npm run test:w14 && npm run test:w15 && node --experimental-strip-types scripts/validate-voice-agenda.mjs && node --experimental-strip-types scripts/validate-voice-budget-policy.mjs",
     "build": "next build",
     "postbuild": "npm run test:project-completion && node scripts/w06-production-signed-transport-smoke.mjs",
     "start": "next start",
@@ -70,7 +70,8 @@
     "test:w15": "node --import tsx scripts/validate-w15-pilot-observability.ts && node --import tsx scripts/validate-w15-p0-alert-delivery.ts",
     "test:w17": "node scripts/validate-w17-privacy-intake.mjs && node scripts/validate-w17-privacy-export.mjs && node scripts/validate-w17-memory-erasure.mjs && node --import tsx scripts/validate-w17-analytics-consent.ts",
     "test:w14": "node --import tsx scripts/validate-w14-automation-recovery.ts && npm run test:admin-automation",
-    "test:w25": "node --import tsx --test scripts/validate-w25-provider-routing.ts"
+    "test:w25": "node --import tsx --test scripts/validate-w25-provider-routing.ts",
+    "test:voice-conversation": "node --import tsx --test scripts/test-conversation-orchestrator.ts scripts/test-voice-chair-commands.ts scripts/validate-meeting-voice.ts && node --experimental-strip-types --test scripts/test-voice-pcm.mjs && node --experimental-strip-types scripts/validate-voice-agenda.mjs && node --experimental-strip-types scripts/validate-meeting-mode.mjs && node --experimental-strip-types scripts/validate-voice-budget-policy.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",

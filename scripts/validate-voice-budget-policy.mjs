@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {voiceRemaining,voiceHeadroomCents,voiceStartAllowed,voiceStartPossibleAtCeiling,voiceIncreaseOptions,voiceApprovalSufficient,voicePlannedStartCost} from "../lib/meetings/voice-budget-policy.ts";
+const b={initial:.9,cap:1.8,used:1.765,ceiling:2,requiredStart:.94,requiredNext:.06};
+assert.equal(voiceHeadroomCents(b),20);
+assert.deepEqual(voiceIncreaseOptions(b,false),[20]);
+assert.equal(voiceStartAllowed(b),false);
+assert.equal(voiceStartPossibleAtCeiling(b),false);
+assert.equal(voiceApprovalSufficient({...b,cap:2},false),false);
+assert.deepEqual(voiceIncreaseOptions(b,true),[3,20]);
+assert.equal(voiceRemaining({...b,cap:2,used:2.1}),0);
+assert.deepEqual(voiceIncreaseOptions({...b,cap:2},false),[]);
+assert.deepEqual(voiceIncreaseOptions({...b,ceiling:3},false),[91,120]);
+assert.equal(voiceStartAllowed({...b,cap:2.71,ceiling:3}),true);
+assert.equal(voicePlannedStartCost(0,3,.4,.06),.94);
+assert.equal(voicePlannedStartCost(1,3,.4,.06),.76);
+assert.equal(voicePlannedStartCost(3,3,.4,.06),.46);
+assert.deepEqual(voiceIncreaseOptions({...b,cap:.9,used:0},false),[4,110]);
+console.log("voice budget policy: 14 checks passed");

@@ -40,9 +40,9 @@ export async function POST(request:Request){
   const {data:session}=await supabase.from("meeting_agent_sessions").select("id,meeting_id,project_id,decision_question,language,status,total_input_tokens,total_output_tokens,estimated_cost_usd,budget_cap_usd").eq("id",sessionId).eq("organization_id",organizationId).maybeSingle();
   if(!session) return fail("Meeting session not found.",404);
   const summaryLanguage=requestedLanguage||session.language||"English";
-  const {data:meeting}=await supabase.from("meetings").select("id,title,purpose,agenda,project_id").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
+  const {data:meeting}=await supabase.from("meetings").select("id,title,purpose,agenda,project_id,meeting_mode").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
   if(!meeting || (meeting.project_id ?? null) !== (session.project_id ?? null)) return fail("Linked meeting not found.",404);
-  const voiceSummary = Boolean(session.project_id && voicePilotEnabled(organizationId,user.id));
+  const voiceSummary = Boolean(meeting.meeting_mode === "voice" && session.project_id && voicePilotEnabled(organizationId,user.id,sessionId));
   const selectMessages = () => supabase.from("meeting_agent_messages")
     .select("turn_index,round_no,message_type,speaker_type,content,agents(agent_code,display_name,name)")
     .eq("session_id",sessionId).eq("meeting_id",meeting.id).eq("organization_id",organizationId)

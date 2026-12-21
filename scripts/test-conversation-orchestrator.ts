@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {interpretChairUtterance,resolveParticipant,silenceForUtterance,uncertainTranscription,repeatedClarification} from '../lib/meetings/conversation-intent';
+import {parseVoiceReply,type VoiceAgent} from '../lib/meetings/voice-turn';
+const roster:VoiceAgent[]=[['e','Elias','Data Analyst'],['n','Noah','Operations Lead'],['m','Mira','Risk Lead']].map(([id,name,role_title])=>({id,name,role_title,display_name:name,agent_code:id.toUpperCase()+'-001',session_role:'advisor',purpose:null,work_style:null}));
+for(const [utterance,expected] of [
+ ['Elias, how should we collect this data?','e'],['Okay, tell me, Elias, what do you think?','e'],["I'd like to hear Noah's opinion.",'n'],['What does our Risk Lead think about this?','m'],['Mira, do you agree with Noah?','m'],['Can someone from operations explain this?','n'],['الیاس، نظرت چیه؟','e'],['Noah was mentioned in the previous answer. What are the risks?',undefined],
+])test('recipient '+utterance,()=>assert.equal(resolveParticipant(utterance!,roster).agent?.id,expected));
+for(const [utterance,expected] of [
+ ['And continue the meeting.','resume'],['We can go to the next slide to continue.','next_slide'],["Let's move on.",'advance'],['Go to the next agenda item.','advance'],['Pause the meeting.','pause'],["Let's return to the previous topic.",'revisit'],['Could you please speak slowly.','slow'],['Please be brief.','brief'],['End the discussion.','end_discussion'],['بریم موضوع بعدی','advance'],['Noah, should we go to the next agenda item?',null],['What will happen if we move on?',null],['Do not pause the meeting.',null],
+])test('command '+utterance,()=>assert.equal(interpretChairUtterance(utterance!,roster).command,expected));
+test('low confidence cannot authorize navigation',()=>assert.equal(interpretChairUtterance('Go to the next agenda item.',roster,true).command,null));
+for(const [utterance,expected] of [['I disagree with Noah.','disagreement'],['Actually I meant the other option','correction'],['How would you collect those data?','follow_up'],['Can you explain that?','clarification'],['Give me a summary','summary'],["I'd like the whole team to discuss this.",'team_discussion']])test('intent '+utterance,()=>assert.equal(interpretChairUtterance(utterance,roster).kind,expected));
+test('slow speaker threshold exceeds incident 420ms and unfinished pause is longer',()=>{assert(silenceForUtterance('',500)>420);assert(silenceForUtterance('we can...',2000)>silenceForUtterance('what is the plan?',2000));});
+test('one low confidence token does not invalidate complete sentence',()=>{assert.equal(uncertainTranscription('How can we collect those data?',false,[{logprob:-2},{logprob:-0.1},{logprob:-0.2},{logprob:-0.3}]),false);assert.equal(uncertainTranscription('garbled',false,[{logprob:-3},{logprob:-4}]),true);});
+test('same clarification recognized despite punctuation',()=>assert(repeatedClarification(['Which detail should I check?'],'Which detail should I check.')));
+test('non-factual proposal allowed; unreferenced factual response denied',()=>{const answer={speech:'Start by defining a baseline.',references:[],evidence_claims:[]};assert.equal(parseVoiceReply(JSON.stringify({...answer,kind:'proposal'}),new Set()).kind,'proposal');assert.throws(()=>parseVoiceReply(JSON.stringify({...answer,kind:'response'}),new Set()));assert.throws(()=>parseVoiceReply(JSON.stringify({...answer,kind:'proposal',speech:'We have 400 pallets.'}),new Set()));});
