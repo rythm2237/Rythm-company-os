@@ -39,7 +39,7 @@ export async function disconnectVoiceTranscription(callId: string, chair: string
 export async function synthesizeVoice(speech: string, voice: string, chair: string, signal?: AbortSignal) {
   const response = await fetch(`${endpoint}/audio/speech`, {
     method: "POST", redirect: "error", headers: { ...headers(chair), "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: "mp3", instructions: "Speak briefly and naturally, as a colleague seated in a live meeting. Use a conversational pace and avoid a formal announcer tone." }),
+    body: JSON.stringify({ model: "gpt-4o-mini-tts", input: speech, voice, response_format: "mp3", instructions: "Speak like a colleague sitting across the meeting table: relaxed, attentive, spontaneous and succinct. Use natural sentence rhythm, varied emphasis and brief pauses at thought boundaries. Avoid a narrator, presenter or read-aloud delivery; no exaggerated drama. Keep the speaker's words and language intact." }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Voice synthesis failed.");

@@ -113,6 +113,8 @@ export default function DeliberationConsole({
   const [focusRoom, setFocusRoom] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [slideOffset, setSlideOffset] = useState(0);
+  const [voiceAgenda, setVoiceAgenda] = useState({index:0,count:Math.max(1,meetingAgenda.length)});
+  useEffect(()=>{ if(meetingMode==="voice") setSlideOffset(0); },[meetingMode,voiceAgenda.index]);
   const [elapsed, setElapsed] = useState(0);
   const [slideCount, setSlideCount] = useState(4);
   const [mobileSlideCount, setMobileSlideCount] = useState(4);
@@ -285,15 +287,19 @@ export default function DeliberationConsole({
   const synthesis = [...displayMessages].reverse().find((m) => m.messageType === "synthesis");
   const recentChallenges = [...displayMessages].filter((m) => m.messageType === "challenge").slice(-3);
   const recentPositions = [...displayMessages].filter((m) => m.messageType === "position").slice(-3);
+  const voiceAgendaItems=meetingAgenda.length?meetingAgenda:[decisionQuestion];
+  const voiceAgendaComplete=voiceAgenda.index>=voiceAgenda.count;
+  const currentVoiceMessages=displayMessages.filter(m=>m.messageType==="voice_turn"&&m.roundNo===Math.min(voiceAgenda.index+1,voiceAgenda.count)).slice(-2);
   const slideDeck = useMemo(() => [
     { eyebrow: "MEETING OBJECTIVE", title: decisionQuestion, bullets: meetingAgenda.length ? meetingAgenda : ["Clarify the decision to be made.", "Surface strategic and operational constraints.", "Challenge assumptions before recommendation."], footer: "Human CEO retains final authority." },
     { eyebrow: `ROUND ${currentRound} · POSITIONS`, title: "Current executive positions", bullets: recentPositions.length ? recentPositions.map((m) => `${m.speakerName}: ${m.content}`) : ["Positions will appear as Agents complete governed turns."], footer: "Only authorized meeting participants are represented in this room." },
     { eyebrow: `ROUND ${currentRound} · CHALLENGE`, title: "Assumptions under challenge", bullets: recentChallenges.length ? recentChallenges.map((m) => `${m.speakerName}: ${m.content}`) : ["Challenge rounds will surface risk, evidence and execution constraints."], footer: "The Human CEO can intervene at any safe turn boundary." },
     { eyebrow: "DECISION BRIEF", title: synthesis ? "Synthesis ready for Human CEO" : "Decision synthesis", bullets: synthesis ? synthesis.content.split(/\n+/).filter(Boolean) : ["The final synthesis appears here after governed deliberation."], footer: "AI recommendation is advisory and non-binding." },
   ], [decisionQuestion, meetingAgenda, currentRound, recentPositions, recentChallenges, synthesis]);
+  const activeDeck=voiceSelected?[{eyebrow:voiceAgendaComplete?"AGENDA DISCUSSION COMPLETE":`AGENDA ${voiceAgenda.index+1} OF ${voiceAgenda.count}`,title:voiceAgendaComplete?"Review the discussion with the Human CEO":voiceAgendaItems[Math.min(voiceAgenda.index,voiceAgendaItems.length-1)],bullets:currentVoiceMessages.length?currentVoiceMessages.map(m=>`${m.speakerName}: ${excerpt(m.content,150)}`):[voiceAgendaComplete?"All agenda items have recorded discussion. Request a summary when voice stops.":"Agents discuss this agenda item; the chair may speak or pause."],footer:"Human CEO retains final authority."}]:slideDeck;
   const progressDenominator = Math.max(1, participants.length * maxRounds + 1);
-  const progressPct = Math.min(100, Math.round((agentTurns / progressDenominator) * 100));
-  const agendaItems = meetingAgenda.length ? meetingAgenda : ["Meeting objective", "Agent positions", "Challenge round", "Synthesis", "Human CEO decision"];
+  const progressPct = voiceSelected ? Math.min(100,Math.round(100*voiceAgenda.index/Math.max(1,voiceAgenda.count))) : Math.min(100, Math.round((agentTurns / progressDenominator) * 100));
+  const agendaItems = voiceSelected?voiceAgendaItems:meetingAgenda.length ? meetingAgenda : ["Meeting objective", "Agent positions", "Challenge round", "Synthesis", "Human CEO decision"];
   const formatElapsed = (seconds: number) => `${String(Math.floor(seconds / 3600)).padStart(2, "0")}:${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   const roomState = voiceSelected && !completed ? (voiceActive ? "Voice active" : voiceEnabled ? "Voice not started" : "Voice unavailable") : chairHasFloor ? "Chair has floor" : paused ? "Paused" : running ? "Running" : completed ? "Synthesis ready" : "Ready";
   const managerDisplayName = humanName?.trim() || "Human CEO";
@@ -338,7 +344,7 @@ export default function DeliberationConsole({
 
       <main className={styles.roomStage}><div className={styles.roomCanvas}>
         <Image src="/boardroom/boardroom-room-8bf0f8f2.png" alt="RYTHM executive boardroom" fill priority unoptimized className={styles.roomScene} />
-        <PresentationScreen slides={slideDeck} index={slideOffset} onCount={setSlideCount} />
+        <PresentationScreen slides={activeDeck} index={slideOffset} onCount={setSlideCount} />
         {participants.filter((agent) => seatsRef.current.has(agent.id)).map((agent) => {
           const seat = SEATS.find((item) => item.id === seatsRef.current.get(agent.id))!;
           const { x, y } = seat;
@@ -385,7 +391,7 @@ export default function DeliberationConsole({
       <main className={styles.mobileMain}>
         <div className={styles.mobileRoomImage} aria-hidden="true" />
         <div className={styles.mobileStatus} role="status">{active?.name ? `${active.name} · ${voiceSelected ? "Speaking" : "Responding"}` : roomState} · {formatElapsed(elapsed)}</div>
-        <PresentationScreen mobile slides={slideDeck} index={slideOffset} onCount={setMobileSlideCount} />
+        <PresentationScreen mobile slides={activeDeck} index={slideOffset} onCount={setMobileSlideCount} />
         <div className={styles.mobileSlideNav}><Button onClick={() => setSlideOffset((v) => Math.max(0, v - 1))} disabled={slideOffset === 0}>← Previous</Button><Button onClick={() => setSlideOffset((v) => (v + 1) % mobileSlideCount)}>Next Slide →</Button></div>
         <details className={styles.mobilePeople}><summary>Participants · {participants.length + 1}</summary><p>{managerDisplayName} · Human CEO</p>{participants.map((agent) => <Button key={agent.id} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }} title={agent.roleTitle}>{agent.name} · {activeSpeaker === agent.agentCode ? (voiceSelected ? "Speaking" : "Responding") : agent.roleTitle}</Button>)}</details>
         <details className={styles.mobilePeople}><summary>Agenda · {progressPct}%</summary><ol>{agendaItems.map((item, i) => <li key={i}>{item}</li>)}</ol></details>
@@ -398,7 +404,7 @@ export default function DeliberationConsole({
     {voiceEnabled && meetingState === "running" && ["ready", "running"].includes(status) ? <div className={styles.voicePilot} inert={endConfirm}>
       <VoiceMeeting sessionId={sessionId} autoStart={voiceAutoStart} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
         onActive={(active) => { setVoiceActive(active); if (active) setRailMode("transcript"); }}
-        onSpeaker={setActiveSpeaker} onMessage={(message) => {
+        onSpeaker={setActiveSpeaker} onProgress={(index,count)=>setVoiceAgenda(current=>({index:Math.max(current.index,index),count}))} onMessage={(message) => {
           const agent = participants.find((participant) => participant.id === message.agent_id);
           setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, {
             id: message.id, turnIndex: message.turn_index, roundNo: message.round_no, messageType: message.message_type, content: message.content,
