@@ -32,6 +32,8 @@ type Result = {
   deferredIndices?: number[];
   recovery?: string;
   error?: string;
+  errorCode?: string;
+  retryable?: boolean;
   budget?: Budget;
   budgetBlocked?: boolean;
   sdp?: string;
@@ -99,6 +101,10 @@ class VoiceBudgetError extends Error {
   constructor(readonly budget?: Budget, readonly humanMessage?: Message) { super("The chair can approve more voice budget."); }
 }
 
+class VoiceRequestError extends Error {
+  constructor(message: string, readonly retryable: boolean, readonly humanMessage?: Message) {super(message);}
+}
+
 function voiceRequest(sessionId: string, connectionId: string, action: string, payload: object, keepalive = false, signal?: AbortSignal) {
   return fetch("/api/meetings/voice", {
     method: "POST", headers: { "Content-Type": "application/json" }, keepalive, signal,
@@ -109,7 +115,7 @@ function voiceRequest(sessionId: string, connectionId: string, action: string, p
 async function parseResponse(response: Response) {
   const result = await response.json() as Result;
   if (result.budgetBlocked) throw new VoiceBudgetError(result.budget, result.humanMessage);
-  if (!response.ok) throw new Error(result.error ?? "Voice meeting request failed.");
+  if (!response.ok) throw new VoiceRequestError(result.error ?? "Voice meeting request failed.",result.retryable !== false,result.humanMessage);
   return result;
 }
 
@@ -347,7 +353,9 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         if(error.humanMessage) onMessage(error.humanMessage);
         waitForApproval(error,()=>{if(isCurrent()) void respond(run,floor,content,uncertain,recorded);});
       } else {
-        setStatus(error instanceof Error?error.message:"Voice response failed. Try another question."); onSpeaker("");
+        if(error instanceof VoiceRequestError && error.humanMessage) onMessage(error.humanMessage);
+        if(error instanceof VoiceRequestError && !error.retryable) { await stop(error.message); return; }
+        setRecovery(true);setStatus(error instanceof Error?error.message:"Voice response failed. Try another question."); onSpeaker("");
       }
     } finally {
       floor.responding=false;
@@ -375,7 +383,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     }
     const audioContext = preparedContext ?? new AudioContext();
     void audioContext.resume().catch(()=>undefined);
-    const preflight=new AbortController();preflightRef.current=preflight;setStarting(true);setStatus("Checking budget before opening the microphone…");
+    const preflight=new AbortController();preflightRef.current=preflight;setStarting(true);setStatus("Checking model readiness and budget before opening the microphone…");
     try {
       const result=await parseResponse(await voiceRequest(sessionId,crypto.randomUUID(),"budget",{},false,preflight.signal));
       if(preflight.signal.aborted) {void audioContext.close().catch(()=>undefined);return;}

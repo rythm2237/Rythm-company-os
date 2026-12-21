@@ -9,7 +9,9 @@ import { reviewSpokenEvidence } from "@/lib/meetings/evidence-quality";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { executeAiRequest } from "@/lib/ai/request-gateway";
-import { buildProductionAgentPolicy, buildProductionTenantPolicy } from "@/lib/ai/production-path-policy";
+import { AiGatewayError } from "@/lib/ai/gateway-errors";
+import { voiceAgentPolicy, voiceInferenceReadiness, voiceInferenceMaxOutputTokens, voiceInferenceFeature } from "@/lib/meetings/voice-inference-policy";
+import { buildProductionTenantPolicy } from "@/lib/ai/production-path-policy";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
 import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -100,6 +102,14 @@ export async function POST(request: Request) {
     return fail("Authorize one facilitator and two enabled agents in the meeting roster.");
   }
 
+  const allowance = Math.min(textAllowance, Number(entitlement?.max_ai_cost_per_request ?? Infinity) - speechAllowance);
+  if (["budget", "budget-increase", "start", "human", "next", "agenda"].includes(String(action))) {
+    const readiness = voiceInferenceReadiness(dryRunModel, config.environment, tenantPolicy, allowance);
+    if (readiness) {
+      console.warn("[meeting-voice] readiness denied", {sessionId, code:readiness.code});
+      return json({error:readiness.message, errorCode:readiness.code, retryable:false},503);
+    }
+  }
   const agendaItems = currentVoiceAgenda(meeting.agenda, session.decision_question);
   if (agendaItems.length > 12) return fail("Voice agenda exceeds the 12-item pilot limit.", 400);
   const agendaState = async () => {
@@ -224,16 +234,27 @@ export async function POST(request: Request) {
     : nextVoiceAgent(recentOrder, state.used_agents, selectedRecipient, discussionInput, agenda, rows.at(-1)?.content ?? "");
   if (!agent) return turnJson({ continue: false, needsChair: automatic, ...progress });
   const turnId = randomUUID();
-  const allowance = Math.min(textAllowance, Number(entitlement?.max_ai_cost_per_request ?? Infinity) - speechAllowance);
   if (allowance <= 0) return fail("Voice response exceeds the request budget.");
   const uncertain = !automatic && (intent.kind === "ambiguous" || requiresVoiceClarification(discussionInput));
   const previousClarifications = priorDelivered.slice(-5).map(row=>row.content);
-  const claim = await step("claim", { eventId, agentId: agent.id, turnId, charge: (uncertain ? 0 : allowance) + speechAllowance });
-  if (claim.error) return await reservationFailure(claim.error);
+  // Claim only once, immediately before actual inference (after the gateway's exact
+  // policy and provider checks), or before deterministic clarification TTS.
+  // An ambiguous reservation outcome remains conservative; never blindly refund it.
+  let claimed = false;
+  let claimError: string | undefined;
+  const claimTurn = async () => {
+    if (claimed) return;
+    request.signal.throwIfAborted();
+    const claim = await step("claim", {eventId, agentId:agent.id, turnId, charge:(uncertain ? 0 : allowance)+speechAllowance});
+    if (claim.error) { claimError = claim.error; throw new Error("Voice turn reservation rejected."); }
+    claimed = true;
+    request.signal.throwIfAborted();
+  };
 
   const startedAt = performance.now();
   const timings: Record<string,number> = {};
   let phase = "evidence lookup";
+  let inferenceCorrelationId: string | undefined;
   const sendSpeech = async (speech: string, content: string, clarify: boolean) => {
     // Check the floor again before invoking the speech provider.
     const prepared = await step("prepare", { eventId: turnId, content, clarify });
@@ -258,12 +279,13 @@ export async function POST(request: Request) {
   };
   try {
     const recover = async (reason:string) => {
-      await step("discard", {eventId:turnId});
+      if (claimed) await step("discard", {eventId:turnId});
       return turnJson({continue:false,needsChair:true,recovery:reason,...progress});
     };
     if (uncertain) {
       const question = clarifyVoiceSpeech(session.language, discussionInput);
       if (repeatedClarification(previousClarifications,question)) return await recover("Please type or restate the unclear detail in the voice panel.");
+      await claimTurn();
       return await sendSpeech(question, question, true);
     }
     const query = evidenceQuery(discussionInput, meeting.title + " " + agenda);
@@ -297,23 +319,13 @@ export async function POST(request: Request) {
       ...findings.map((item) => [item.ref, `${item.sourceDepartment} / ${item.sourceProject} · ${item.sourceStatus} in source · ${item.recordedOn} · ${item.id}`] as const),
     ]);
     phase = "text inference";
-    const agentPolicy = buildProductionAgentPolicy({
-      agentId: agent.id, roleTitle: agent.role_title, maxCostPerRequest: allowance / 2, maxOutputTokens: 850,
-    });
-    agentPolicy.modelPolicy = {
-      ...agentPolicy.modelPolicy,
-      mode: "fixed",
-      fixedProvider: "openai",
-      fixedModel: dryRunModel,
-      fixedModelFallback: "deny",
-      allowEscalation: false,
-      maxEscalations: 0,
-    };
+    const agentPolicy = voiceAgentPolicy(dryRunModel, allowance, agent.id, agent.role_title);
     const getReply = (correction?: string) => executeAiRequest({
       organizationId,
       actor: { type: "agent", userId: user.id, agentId: agent.id },
       context: { meetingId: meeting.id, meetingSessionId: sessionId, projectId: session.project_id },
-      feature: "boardroom.deliberation",
+      feature: voiceInferenceFeature,
+      correlationId: (inferenceCorrelationId = randomUUID()),
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
         "Return only JSON with kind (response, proposal, clarify, or pass), speech (at most 380 characters), references (up to six input reference IDs), and evidence_claims.",
@@ -340,11 +352,12 @@ export async function POST(request: Request) {
       }),
       conversationLanguage: session.language,
       responseSchema: voiceReplySchema([...references.keys()]),
-      mode: "task", maxOutputTokens: 320, timeoutMs: Math.min(config.agentTimeoutMs, 12_000),
+      mode: "task", maxOutputTokens: voiceInferenceMaxOutputTokens, timeoutMs: Math.min(config.agentTimeoutMs, 12_000),
       agentPolicy,
       tenantPolicy,
       legacyFallback: { provider: "openai", model: dryRunModel, reason: "compatibility" },
       telemetryPolicy: "required",
+      onRoutingDecision: async () => { await claimTurn(); request.signal.throwIfAborted(); },
     });
     const documents = [
       ...turns.filter((turn) => turn.speaker === "Chair").map((turn) => ({ id: turn.ref, summary: turn.text })),
@@ -399,10 +412,18 @@ export async function POST(request: Request) {
     const speech = answer.kind === "proposal" ? (/persian|farsi|فارسی/i.test(session.language)?"پیشنهاد من: ":"My suggestion: ")+answer.speech : answer.speech;
     const content = withSources(speech, answer.references);
     return await sendSpeech(speech, content, answer.kind === "clarify");
-  } catch {
-    // Failed or unheard speech cannot become evidence. Reservations remain charged.
-    await step("discard", { eventId: turnId });
-    console.warn("[meeting-voice] response failed", { sessionId, phase });
-    return fail(`Voice response stopped during ${phase}. Try another question.`, 502);
+  } catch (error) {
+    if (claimError) return await reservationFailure(claimError);
+    // Failed or unheard speech cannot become evidence. Keep reservations for any
+    // claimed/possibly executed provider work; no charge for a pre-claim denial.
+    if (claimed) await step("discard", {eventId:turnId});
+    const gateway = error instanceof AiGatewayError ? error : null;
+    const code = gateway?.code ?? (request.signal.aborted ? "cancelled" : "voice_stage_failed");
+    const retryable = gateway?.retryable ?? !request.signal.aborted;
+    console.warn("[meeting-voice] response failed", {sessionId,turnId,correlationId:inferenceCorrelationId,phase,code,retryable,claimed});
+    const message = gateway && !retryable
+      ? "Voice reasoning was blocked by the model or workspace policy. Stop voice and contact the administrator; repeating the question will not fix this."
+      : `Voice response stopped during ${phase}. ${request.signal.aborted ? "Turn cancelled." : "Try again when ready."}`;
+    return turnJson({error:message,errorCode:code,retryable}, gateway && !retryable ? 503 : 502);
   }
 }
