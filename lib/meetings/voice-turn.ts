@@ -24,15 +24,38 @@ export type VoiceAgent = {
   purpose: string | null;
   work_style: string | null;
   session_role: string;
+  meeting_voice?: string | null;
 };
 
-export const voiceNames = ["alloy", "nova", "onyx"] as const;
+export const meetingVoices = [
+  { id: "nova", label: "Nova · feminine" },
+  { id: "shimmer", label: "Shimmer · feminine" },
+  { id: "onyx", label: "Onyx · masculine" },
+  { id: "echo", label: "Echo · masculine" },
+  { id: "alloy", label: "Alloy · neutral" },
+] as const;
+
+const configuredVoices = new Map<string, string>([["mira", "nova"], ["sasha", "shimmer"], ["robin", "alloy"]]);
+
+export function voiceForAgent(agent: Pick<VoiceAgent, "name" | "display_name" | "meeting_voice">) {
+  const match = meetingVoices.find(({ id }) => id === agent.meeting_voice);
+  if (match) return match.id;
+  const name = (agent.display_name ?? agent.name).trim().toLowerCase();
+  return configuredVoices.get(name) ?? "alloy";
+}
+
+const spokenNameAliases = new Map<string, string>([["mira", "میرا"], ["sasha", "ساشا"], ["robin", "رابین"]]);
 
 export function addressedAgent(text: string, agents: VoiceAgent[]) {
   const opening = text.trim().slice(0, 100);
-  return agents.find((agent) => [agent.agent_code, agent.display_name, agent.name].some((name) =>
-    name && new RegExp(`^(?:(?:hey|hi|hello|question for)\\s+)?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[\\s,:?!،]|$)`, "iu").test(opening),
-  ));
+  return agents.find((agent) => {
+    const names = [agent.agent_code, agent.display_name, agent.name, spokenNameAliases.get((agent.display_name ?? agent.name).trim().toLowerCase())];
+    return names.some((name) => {
+      if (!name) return false;
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`^(?:(?:hey|hi|hello|question for|سلام|هی|سؤال از|سوال از|از)[\\s،,]+)?${escaped}(?:[\\s,:?!،؟]|$)`, "iu").test(opening);
+    });
+  });
 }
 
 const words = (value: string) => value.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
@@ -43,15 +66,17 @@ export function evidenceQuery(chair: string, agenda: string) {
 }
 
 export function nextVoiceAgent(agents: VoiceAgent[], used: string[], target: string | null, chair: string, agenda: string, prior: string) {
-  const terms = new Set(words(chair + " " + prior).filter((word) => !ignoredWords.has(word)));
-  const agendaTerms = new Set(words(agenda));
+  const directTerms = new Set(words(chair).filter((word) => !ignoredWords.has(word)));
+  const contextTerms = new Set(words(agenda + " " + prior).filter((word) => !ignoredWords.has(word)));
   return agents.filter((agent) => !used.includes(agent.id) && (!target || target === agent.id))
-    .map((agent) => ({
-      agent,
-      score: [...new Set(words(agent.role_title + " " + (agent.purpose ?? "")))]
-        .reduce((sum, word) => sum + (terms.has(word) ? 3 : agendaTerms.has(word) ? 1 : 0), 0)
-        + (["synthesizer", "facilitator"].includes(agent.session_role) && used.length === 0 ? 4 : 0),
-    })).sort((a, b) => b.score - a.score)[0]?.agent;
+    .map((agent) => {
+      const roleTerms = new Set(words(agent.role_title));
+      const purposeTerms = new Set(words(agent.purpose ?? ""));
+      const score = [...roleTerms].reduce((sum, word) => sum + (directTerms.has(word) ? 5 : 0), 0)
+        + [...purposeTerms].reduce((sum, word) => sum + (directTerms.has(word) ? 2 : 0), 0)
+        + [...roleTerms].reduce((sum, word) => sum + (contextTerms.has(word) ? 1 : 0), 0) * 0.1;
+      return { agent, score };
+    }).sort((a, b) => b.score - a.score)[0]?.agent;
 }
 
 type EvidenceClaim = { claim: string; source_document_id: string; source_excerpt: string };

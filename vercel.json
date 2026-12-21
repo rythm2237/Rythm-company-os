@@ -31,7 +31,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "release/voice-internal-pilot": false
+      "release/voice-internal-pilot": false,
+      "feature/voice-meeting-followup": false
     }
   }
 }

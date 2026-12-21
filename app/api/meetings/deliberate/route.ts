@@ -1,3 +1,4 @@
+import { allowsTextDeliberation } from "@/lib/meetings/meeting-mode-policy";
 import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { isMeetingSynthesizer } from "@/lib/meetings/synthesis-policy";
 import { NextResponse } from "next/server";
@@ -52,8 +53,9 @@ export async function POST(request:Request) {
   if (!["ready","running"].includes(session.status)) return jsonError(session.status === "completed" ? "Agent synthesis is complete. The Human CEO may contribute or close the meeting." : "This deliberation cannot run in its current state.", 409);
   if (session.external_research_allowed) return jsonError("This runtime supports internal analysis only. External research must remain separately approval-gated.", 409);
 
-  const { data:meeting } = await supabase.from("meetings").select("id,title,purpose,status,agenda").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
+  const { data:meeting } = await supabase.from("meetings").select("id,title,purpose,status,agenda,meeting_mode").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
   if (!meeting) return jsonError("Linked meeting not found.", 404);
+  if (!allowsTextDeliberation(meeting.meeting_mode)) return jsonError("This is not a text meeting. Start voice from the meeting room.", 409);
   if (meeting.status !== "running") return jsonError("The meeting is not open for agent deliberation.", 409);
 
   const { data:participantData } = await supabase.from("meeting_agent_participants")

@@ -10,6 +10,7 @@ import { redirect } from "next/navigation";
 import { requireOwnerOrganizationContext } from "@/lib/auth/organization-context";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import DeliberationConsole from "./DeliberationConsole";
+import MeetingEntryButton from "./MeetingEntryButton";
 import SessionPreparationForm,{MeetingDraftCleanup} from "./SessionPreparationForm";
 
 export const dynamic="force-dynamic";
@@ -20,7 +21,7 @@ type Session={id:string;meeting_id:string;project_id:string|null;status:string;d
 type Participant={agent_id:string;seat_order:number;session_role:string;explicitly_authorized_by_ceo:boolean;agents:Agent|Agent[]|null};
 type Message={id:string;turn_index:number;round_no:number;message_type:string;content:string;agent_id:string|null;agents:Pick<Agent,"agent_code"|"display_name"|"name"|"role_title">|Pick<Agent,"agent_code"|"display_name"|"name"|"role_title">[]|null};
 type LegalDecisionReview={outcome:string|null;executive_note:string|null;risk_summary:string|null;conditions:unknown;licensed_counsel_required:boolean};
-type Props={searchParams:Promise<{meeting?:string;session?:string;project?:string;message?:string;error?:string}>};
+type Props={searchParams:Promise<{meeting?:string;session?:string;project?:string;message?:string;error?:string;voiceStart?:string}>};
 
 const CUSTOM_CEO_OPTION="__custom_ceo_decision__";
 const list=(value:unknown)=>Array.isArray(value)?value.map(String):[];
@@ -98,7 +99,10 @@ async function startMeeting(formData:FormData){
       .eq("id",meetingId).eq("organization_id",organizationId).in("status",["draft","scheduled"]).select("id").maybeSingle();
   if(error||!started)redirect(`/meetings/room?meeting=${meetingId}&session=${sessionId}&error=Meeting%20could%20not%20be%20started.`);
   await supabase.from("audit_events").insert({organization_id:organizationId,actor_type:"user",actor_user_id:user.id,event_type:"meeting.started",object_type:"meeting",object_id:meetingId,risk_level:"low",payload:{title:meeting.title,multi_agent_session_id:sessionId,human_chair:true,enabled_agents_verified:true,meeting_mode:selectedMode}});
-  revalidatePath("/meetings/room");revalidatePath("/meetings");redirect(`/meetings/room?meeting=${meetingId}&session=${sessionId}&message=${encodeURIComponent("Meeting started. Human CEO has chair control.")}`);
+  revalidatePath("/meetings/room");
+  revalidatePath("/meetings");
+  const autoStart = selectedMode === "voice" ? "&voiceStart=1" : "";
+  redirect(`${roomUrl}${autoStart}&message=${encodeURIComponent("Meeting started. Human CEO has chair control.")}`);
 }
 
 async function recordCeoDecision(formData:FormData){
@@ -157,9 +161,9 @@ export default async function Boardroom({searchParams}:Props){
         </div>
       </fieldset>
       <p id="meeting-cost-note">Estimates in USD. Voice reserves {usd(voiceConnectionAllowance)} per connection and additional budget for each reply. Additional turns and summaries can increase usage. Meeting budget cap {usd(Number(session.budget_cap_usd))}.</p>
-      <SubmitButton>Enter Boardroom</SubmitButton>
+      <MeetingEntryButton sessionId={session.id}/>
     </form> : null}
-    {!awaitingModeChoice ? <DeliberationConsole key={session.id} voiceEnabled={voiceEnabled} discoveryEnabled={discoveryEnabled} discovery={discovery} initialVoiceSummary={initialVoiceSummary} sessionId={session.id} meetingStatus={meeting.status} initialStatus={session.status} initialMessages={transcript} initialError={session.error_message} meetingTitle={meeting.title} meetingAgenda={list(meeting.agenda)} decisionQuestion={session.decision_question} maxRounds={session.max_rounds} budgetCapUsd={Number(session.budget_cap_usd)} participants={seatedAgents.map(a=>({id:a.id,agentCode:a.agent_code,name:a.display_name??a.name,roleTitle:a.role_title,avatarUrl:a.avatar_url,enabled:a.enabled}))}/> : null}</section>
+    {!awaitingModeChoice ? <DeliberationConsole key={session.id} meetingMode={meeting.meeting_mode} voiceEnabled={voiceEnabled} voiceAutoStart={params.voiceStart === "1"} discoveryEnabled={discoveryEnabled} discovery={discovery} initialVoiceSummary={initialVoiceSummary} sessionId={session.id} meetingStatus={meeting.status} initialStatus={session.status} initialMessages={transcript} initialError={session.error_message} meetingTitle={meeting.title} meetingAgenda={list(meeting.agenda)} decisionQuestion={session.decision_question} maxRounds={session.max_rounds} budgetCapUsd={Number(session.budget_cap_usd)} participants={seatedAgents.map(a=>({id:a.id,agentCode:a.agent_code,name:a.display_name??a.name,roleTitle:a.role_title,avatarUrl:a.avatar_url,enabled:a.enabled}))}/> : null}</section>
     {session.status==="completed"&&meeting.status==="completed"?<section className="panel panel-wide" style={{marginTop:18}}><div className="panel-heading"><div><p className="label">Human CEO gate</p><h2>Record the meeting decision</h2></div><span className="pill">Agent recommendation is advisory</span></div><div style={{padding:14,borderRadius:12,background:"#f8f9fb",marginBottom:14}}><p className="label">Agent recommendation</p><p style={{color:"#596579",lineHeight:1.65}}>{session.recommendation??"Review the synthesis and choose an option."}</p></div><form action={recordCeoDecision} className="auth-form"><input type="hidden" name="meetingId" value={meeting.id}/><input type="hidden" name="sessionId" value={session.id}/><label>CEO selected option<select name="selectedOption" required defaultValue=""><option value="" disabled>Select decision</option>{decisionOptions.map(o=><option key={o} value={o}>{o}</option>)}<option value={CUSTOM_CEO_OPTION}>Other — Custom Human CEO Decision</option></select></label><label>CEO custom decision<textarea name="customDecision" minLength={10} maxLength={2000} rows={3}/></label><label>CEO rationale<textarea name="rationale" required minLength={3} rows={5}/></label><label>Decision risk<select name="riskLevel" defaultValue="medium"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High — routes to Approval Engine</option><option value="critical">Critical — routes to Approval Engine</option></select></label><SubmitButton>Record Human CEO decision</SubmitButton><p className="security-note">The Human CEO may choose an Agent option or record a custom decision. High/Critical decisions route to governed approval.</p></form></section>:null}</>:null}
   </main>;
 }
