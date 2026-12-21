@@ -1,4 +1,5 @@
 import { currentVoiceAgenda, selectAutonomousAgent, spokenTurnInstructions } from "@/lib/meetings/voice-agenda";
+import { voicePlannedStartCost, type VoiceBudgetSnapshot } from "@/lib/meetings/voice-budget-policy";
 import { voiceConnectionAllowance as connectionAllowance, voiceSpeechAllowance as speechAllowance, voiceTextAllowance as textAllowance } from "@/lib/meetings/meeting-cost";
 import { readMeetingFindings } from "@/lib/meetings/discovery";
 import { reviewMeetingEvidence } from "@/lib/meetings/evidence-quality";
@@ -103,29 +104,31 @@ export async function POST(request: Request) {
     if (error) throw new Error("Agenda checkpoint unavailable.");
     return { agendaIndex: Number(data?.agenda_index ?? 0), agendaCount: agendaItems.length };
   };
-  const budgetState = async (requestId?: string, multiplier?: number) => {
-    const { data, error } = await admin.rpc("meeting_voice_budget", {
+  const budgetState = async (requestId?: string, amountCents?: number): Promise<(VoiceBudgetSnapshot & { agendaIndex:number; agendaCount:number }) | {error:string}> => {
+    let progress; try { progress = await agendaState(); } catch { return {error:"Agenda checkpoint unavailable."}; }
+    const { data, error } = await admin.rpc("meeting_voice_budget_v2", {
       p_org: organizationId, p_session: sessionId, p_chair: user.id, p_ceiling: ceiling,
-      p_request: requestId ?? null, p_multiplier: multiplier ?? null,
+      p_request: requestId ?? null, p_amount_cents: amountCents ?? null,
     });
     if (error || !data) return { error: "Voice budget is unavailable." };
-    return data as { initial?: number; cap?: number; used?: number; ceiling?: number; increase?: number; error?: string };
+    if (data.error) return {error:String(data.error)};
+    return { initial:Number(data.initial),cap:Number(data.cap),used:Number(data.used),ceiling:Number(data.ceiling),
+      requiredStart:voicePlannedStartCost(progress.agendaIndex,progress.agendaCount,connectionAllowance,textAllowance+speechAllowance),
+      requiredNext:textAllowance+speechAllowance,...progress };
   };
   if (action === "budget" || action === "budget-increase") {
     const approving = action === "budget-increase";
-    if (approving && (!uuid(body.requestId) || typeof body.multiplier !== "number" || ![0.5, 1, 2].includes(body.multiplier))) {
-      return fail("Invalid budget approval.", 400);
-    }
-    const budget = await budgetState(approving ? body.requestId as string : undefined, approving ? body.multiplier as number : undefined);
-    if (budget.error) return fail(budget.error);
-    try { return json({ budget, ...await agendaState() }); } catch { return fail("Agenda checkpoint unavailable.", 503); }
+    if (approving && (!uuid(body.requestId) || typeof body.amountCents !== "number" || !Number.isSafeInteger(body.amountCents) || body.amountCents<=0 || body.amountCents>10000000)) return fail("Invalid budget approval.",400);
+    const budget = await budgetState(approving ? body.requestId as string : undefined, approving ? body.amountCents as number : undefined);
+    if ("error" in budget) return fail(budget.error);
+    return json({budget,agendaIndex:budget.agendaIndex,agendaCount:budget.agendaCount});
   }
   let humanMessage: TranscriptRow | undefined;
   const turnJson = (value: object, status = 200) => json({ ...value, humanMessage }, status);
   const reservationFailure = async (error: string) => {
     if (!/budget/i.test(error)) return fail(error);
     const budget = await budgetState();
-    return turnJson({ budgetBlocked: true, budget: budget.error ? undefined : budget }, 402);
+    return turnJson({ budgetBlocked: true, budget: "error" in budget ? undefined : budget }, 402);
   };
 
   if (action === "start") {

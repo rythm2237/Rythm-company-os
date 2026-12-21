@@ -6,10 +6,11 @@ import { takeVoiceEntry } from "./MeetingEntryButton";
 import styles from "./boardroom-immersive.module.css";
 import { voiceSpeechThreshold } from "@/lib/meetings/voice-agenda";
 
-type Budget = { initial: number; cap: number; used: number; ceiling: number };
+import {voiceRemaining,voiceHeadroomCents,voiceStartAllowed,voiceStartPossibleAtCeiling,voiceIncreaseOptions,voiceApprovalSufficient,type VoiceBudgetSnapshot} from "@/lib/meetings/voice-budget-policy";
+type Budget = VoiceBudgetSnapshot;
 const formatUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const connectionMs = 4.5 * 60_000;
-const budgetOptions = [0.5, 1, 2] as const;
+
 
 
 type Message = {
@@ -123,7 +124,10 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const recipientRef = useRef("");
   const autoAttempted = useRef(false);
   const pendingBudget = useRef<(() => void) | null>(null);
-  const budgetRequest = useRef<{ multiplier: number; id: string } | null>(null);
+  const budgetRequest = useRef<{ amountCents: number; id: string } | null>(null);
+  const savingRef=useRef(false);
+  const preflightRef=useRef<AbortController|null>(null);
+  const [starting,setStarting]=useState(false);
   const [budget, setBudget] = useState<Budget>();
   const [budgetBlocked, setBudgetBlocked] = useState(false);
   const [budgetSaving, setBudgetSaving] = useState(false);
@@ -155,22 +159,25 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     setStatus("The chair can approve more AI budget to continue.");
   }
 
-  async function approveBudget(multiplier: number) {
-    if (budgetSaving) return;
-    if (budgetRequest.current?.multiplier !== multiplier) budgetRequest.current = { multiplier, id: crypto.randomUUID() };
-    setBudgetFeedback(""); setBudgetSaving(true);
+  async function approveBudget(amountCents: number) {
+    if (savingRef.current || !budget || !Number.isSafeInteger(amountCents) || amountCents<=0 || amountCents>voiceHeadroomCents(budget)) return;
+    if (budgetRequest.current?.amountCents !== amountCents) budgetRequest.current = { amountCents, id: crypto.randomUUID() };
+    savingRef.current=true; setBudgetFeedback(""); setBudgetSaving(true);
     try {
       const result = await postVoice(sessionId, { id: runRef.current?.id ?? crypto.randomUUID() },
-        "budget-increase", { multiplier, requestId: budgetRequest.current.id });
-      if (result.budget) setBudget(result.budget);
-      budgetRequest.current = null;
-      const resume = pendingBudget.current;
-      pendingBudget.current = null;
-      setBudgetBlocked(false);
-      if (resume) resume();
+        "budget-increase", { amountCents, requestId: budgetRequest.current.id });
+      if (!result.budget) throw new Error("Budget approval could not be verified.");
+      setBudget(result.budget); applyProgress(result,runRef.current??undefined);
+      budgetRequest.current=null;
+      if (!voiceApprovalSufficient(result.budget,Boolean(runRef.current))) {
+        setBudgetBlocked(true);setStatus("The approved budget is still insufficient. No additional connection has been opened.");return;
+      }
+      const resume=pendingBudget.current; pendingBudget.current=null; setBudgetBlocked(false);
+      if (runRef.current && resume) resume();
+      else if (!runRef.current) setStatus("Budget approved. Select Start voice to begin.");
     } catch (error) {
       setBudgetFeedback(error instanceof Error ? error.message : "The budget increase could not be confirmed.");
-    } finally { setBudgetSaving(false); }
+    } finally { savingRef.current=false;setBudgetSaving(false); }
   }
 
   async function stop(message = "Voice stopped.", preserveContext = false) {
@@ -189,6 +196,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
 
   useEffect(() => {
     const leave = () => {
+      preflightRef.current?.abort();
       const run = runRef.current;
       if (!run) return;
       runRef.current = null;
@@ -300,7 +308,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   }
 
   async function start(preparedContext?: AudioContext) {
-    if (runRef.current || disabled) {
+    if (runRef.current || disabled || preflightRef.current || savingRef.current) {
       void preparedContext?.close().catch(() => undefined);
       return;
     }
@@ -309,10 +317,25 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       void preparedContext?.close().catch(() => undefined);
       return;
     }
-    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [], transcripts: new Map(), agendaIndex:0, agendaCount:0, agendaPaused:false,lastBufferClear:0 };
     const audioContext = preparedContext ?? new AudioContext();
+    void audioContext.resume().catch(()=>undefined);
+    const preflight=new AbortController();preflightRef.current=preflight;setStarting(true);setStatus("Checking budget before opening the microphone…");
+    try {
+      const result=await parseResponse(await voiceRequest(sessionId,crypto.randomUUID(),"budget",{},false,preflight.signal));
+      if(preflight.signal.aborted) {void audioContext.close().catch(()=>undefined);return;}
+      if(!result.budget) throw new Error("Voice budget could not be verified.");
+      setBudget(result.budget);applyProgress(result);
+      if(!voiceStartAllowed(result.budget)) {
+        void audioContext.close().catch(()=>undefined);setBudgetBlocked(true);
+        setStatus(voiceStartPossibleAtCeiling(result.budget)?"Approve enough budget for the remaining agenda, then start voice.":"The workspace limit cannot fund the remaining agenda. No microphone or AI connection was opened.");return;
+      }
+      setBudgetBlocked(false);
+    } catch(error) {
+      void audioContext.close().catch(()=>undefined);
+      if(!preflight.signal.aborted)setStatus(error instanceof Error?error.message:"Voice budget could not be verified.");return;
+    } finally {preflightRef.current=null;setStarting(false);}
+    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [], transcripts: new Map(), agendaIndex:0, agendaCount:0, agendaPaused:false,lastBufferClear:0 };
     run.audioContext = audioContext;
-    void audioContext.resume().catch(() => undefined);
     runRef.current = run;
     recipientRef.current = "";
     setActive(true); onActive(true); setAgendaPaused(false); setMetrics({}); setStatus("Connecting microphone…");
@@ -462,7 +485,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       if (runRef.current === run) {
         if (error instanceof VoiceBudgetError) {
           await stop("The voice connection needs more AI budget.");
-          waitForApproval(error, () => void start());
+          waitForApproval(error, () => setStatus("Budget approved. Select Start voice to begin."));
           return;
         }
         const message = error instanceof DOMException && error.name === "NotAllowedError"
@@ -488,26 +511,26 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, disabled, sessionId]);
 
-  const remaining = budget ? Math.min(budget.cap, budget.ceiling) - budget.used : Infinity;
-  const budgetLow = remaining <= Math.max(0.18, (budget?.cap ?? 0) * 0.2);
+  const remaining=budget?voiceRemaining(budget):Infinity;
+  const startBlocked=Boolean(budget&&!active&&!voiceStartAllowed(budget));
+  const budgetLow=remaining<=Math.max(0.18,(budget?.cap??0)*0.2);
+  const amountOptions=budget?voiceIncreaseOptions(budget,active):[];
   return <section aria-label="Voice meeting">
-    {budget && (budgetLow || budgetBlocked) ? createPortal(<aside className={styles.voiceBudgetWarning} aria-label="Voice AI budget">
-      <strong>{budgetBlocked ? "Voice budget needs approval" : "Voice budget is low"}</strong>
-      <p>{formatUsd.format(Math.max(0, remaining))} remaining</p>
-      {budgetOptions.map((multiplier) => {
-        const increase = Math.round(multiplier * budget.initial * 100) / 100;
-        return <button key={multiplier} className="secondary-button" type="button"
-          disabled={budgetSaving || increase <= 0 || budget.cap + increase > budget.ceiling + 0.000001}
-          onClick={() => void approveBudget(multiplier)}>Approve +{formatUsd.format(increase)}</button>;
-      })}
-      <p role="status">{budgetFeedback || (budget.cap >= budget.ceiling ? "The workspace AI limit has been reached." : "")}</p>
+    {budget && (budgetLow || budgetBlocked || startBlocked) ? createPortal(<aside className={styles.voiceBudgetWarning} aria-label="Voice AI budget">
+      <strong>{budgetBlocked || startBlocked ? "Voice budget needs approval" : "Voice budget is low"}</strong>
+      <p>{formatUsd.format(remaining)} remaining of {formatUsd.format(budget.cap)} · workspace limit {formatUsd.format(budget.ceiling)}</p>
+      {startBlocked ? <p>{formatUsd.format(budget.requiredStart)} reserved budget required for the planned remaining agenda. No connection is opened until funded.</p> : null}
+      {startBlocked&&!voiceStartPossibleAtCeiling(budget)?<p role="alert">The workspace limit is too low to fund this meeting. Increasing the meeting budget alone will not enable voice.</p>:null}
+      {amountOptions.map(amountCents=><button key={amountCents} className="secondary-button" type="button" disabled={budgetSaving || starting}
+        onClick={()=>void approveBudget(amountCents)}>Approve +{formatUsd.format(amountCents/100)}{amountCents===voiceHeadroomCents(budget)?" (maximum)":""}</button>)}
+      <p role="status">{budgetFeedback || (!amountOptions.length ? "No further budget can be approved under the workspace limit." : "")}</p>
     </aside>, document.body) : null}
 
     <audio ref={audioRef} preload="none" />
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-      <button type="button" className="secondary-button" disabled={disabled && !active}
+      <button type="button" className="secondary-button" disabled={(disabled && !active) || starting || budgetSaving}
         onClick={() => { pendingBudget.current = null; setBudgetBlocked(false); return active ? void stop() : void start(); }}>
-        {active ? "Stop voice" : "Start voice"}
+        {active ? "Stop voice" : starting ? "Checking budget…" : "Start voice"}
       </button>
       {active ? <label>Address <select defaultValue="" onChange={(event) => { recipientRef.current = event.target.value; }}>
         <option value="">Entire meeting</option>
