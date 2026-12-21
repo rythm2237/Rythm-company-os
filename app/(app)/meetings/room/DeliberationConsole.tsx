@@ -11,6 +11,7 @@ import { AgentPortrait } from "@/app/components/agent-portrait";
 import styles from "./boardroom-immersive.module.css";
 import type { MeetingFinding } from "@/lib/meetings/discovery";
 import VoiceMeeting from "./VoiceMeeting";
+import { canRunTextDeliberation } from "@/lib/meetings/meeting-mode-policy";
 import PresentationScreen from "./PresentationScreen";
 import { assignSeats, SEATS } from "./presentation-layout";
 
@@ -19,6 +20,7 @@ type Participant = { id: string; agentCode: string; name: string; roleTitle: str
 type LegalReview = { id?: string; status?: string; outcome?: string | null; executive_note?: string | null; risk_summary?: string | null; conditions?: unknown; jurisdictions?: unknown; licensed_counsel_required?: boolean; estimated_cost_usd?: number; error_message?: string | null };
 type Props = {
   sessionId: string;
+  meetingMode: "text" | "voice";
   voiceEnabled?: boolean;
   voiceAutoStart?: boolean;
   discoveryEnabled?: boolean;
@@ -76,7 +78,7 @@ async function postMeetingTurn(sessionId: string) {
 }
 
 export default function DeliberationConsole({
-  sessionId, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
+  sessionId, meetingMode, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
   maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, voiceAutoStart, initialVoiceSummary, discoveryEnabled, discovery,
 }: Props) {
   const router = useRouter();
@@ -187,7 +189,8 @@ export default function DeliberationConsole({
   }, [sessionId, status, meetingState]);
 
   const agentTurns = useMemo(() => messages.filter((m) => m.speakerCode !== "CEO" && m.speakerCode !== "SYSTEM" && ["position", "challenge", "synthesis", "chair_follow_up"].includes(m.messageType)).length, [messages]);
-  const canRun = !voiceActive && meetingState === "running" && ["ready", "running"].includes(status);
+  const voiceSelected = meetingMode === "voice";
+  const canRun = canRunTextDeliberation(meetingMode, meetingState, status, voiceActive);
   const awaitingChairClose = meetingState === "running" && status === "completed";
   const expectedSpeaker = () => {
     const last = messages.at(-1);
@@ -212,7 +215,7 @@ export default function DeliberationConsole({
     finally { setRunning(false); }
   };
   const runMeeting = async () => {
-    if (running || voiceActive) return;
+    if (running || !canRun) return;
     pauseRef.current = false; setPaused(false); setRunning(true); setError(""); setProgressText("Governed deliberation running…");
     try {
       for (let step = 0; step < 40; step += 1) {
@@ -228,14 +231,14 @@ export default function DeliberationConsole({
     finally { setRunning(false); if (!pauseRef.current) setActiveSpeaker(""); }
   };
   const pauseAgents = () => { pauseRef.current = true; setPaused(true); setProgressText("Pause requested. The current safe turn will finish before Agents stop."); };
-  const continueDiscussion = () => { pauseRef.current = false; setPaused(false); setActiveSpeaker(""); setProgressText("Human CEO released the floor. Agents are continuing deliberation…"); void runMeeting(); };
+  const continueDiscussion = () => { if (!canRun) return; pauseRef.current = false; setPaused(false); setActiveSpeaker(""); setProgressText("Human CEO released the floor. Agents are continuing deliberation…"); void runMeeting(); };
   const managerIntervention = () => {
     if (running) pauseAgents();
     setRailMode("transcript"); setRailOpen(true);
-    window.setTimeout(() => ceoInputRef.current?.focus(), 80);
+    if (!voiceSelected) window.setTimeout(() => ceoInputRef.current?.focus(), 80);
   };
   const sendCeoContribution = async () => {
-    const text = ceoText.trim(); if (text.length < 2 || ceoSending || voiceActive) return;
+    const text = ceoText.trim(); if (text.length < 2 || ceoSending || voiceActive || voiceSelected) return;
     setCeoSending(true); setError("");
     try {
       const target = recipient === "ALL" ? "EVERYONE" : recipient;
@@ -292,7 +295,7 @@ export default function DeliberationConsole({
   const progressPct = Math.min(100, Math.round((agentTurns / progressDenominator) * 100));
   const agendaItems = meetingAgenda.length ? meetingAgenda : ["Meeting objective", "Agent positions", "Challenge round", "Synthesis", "Human CEO decision"];
   const formatElapsed = (seconds: number) => `${String(Math.floor(seconds / 3600)).padStart(2, "0")}:${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const roomState = chairHasFloor ? "Chair has floor" : paused ? "Paused" : running ? "Running" : completed ? "Synthesis ready" : "Ready";
+  const roomState = voiceSelected && !completed ? (voiceActive ? "Voice active" : voiceEnabled ? "Voice not started" : "Voice unavailable") : chairHasFloor ? "Chair has floor" : paused ? "Paused" : running ? "Running" : completed ? "Synthesis ready" : "Ready";
   const managerDisplayName = humanName?.trim() || "Human CEO";
 
   if (dismissed) return null;
@@ -341,7 +344,7 @@ export default function DeliberationConsole({
           const { x, y } = seat;
           const speaking = activeSpeaker === agent.agentCode;
           const seatStyle = { "--seat-x": x, "--seat-y": y, "--seat-scale": seat.id.endsWith("rear") ? .92 : seat.id.endsWith("front") ? 1.04 : 1 } as CSSProperties;
-          return <Button key={agent.id} data-seat-id={seat.id} data-speaking={speaking} title={`${agent.name} · ${agent.roleTitle}${speaking ? " · Speaking" : ""}`} aria-label={`Address ${agent.name}, ${agent.roleTitle}`} type="button" className={`${styles.agentSeat} ${speaking ? styles.agentSeatActive : ""}`} style={seatStyle} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }}>
+          return <Button key={agent.id} data-seat-id={seat.id} data-speaking={speaking} title={`${agent.name} · ${agent.roleTitle}${speaking ? (voiceSelected ? " · Speaking" : " · Responding") : ""}`} aria-label={`Address ${agent.name}, ${agent.roleTitle}`} type="button" className={`${styles.agentSeat} ${speaking ? styles.agentSeatActive : ""}`} style={seatStyle} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }}>
             <AgentPortrait agentCode={agent.agentCode} avatarUrl={agent.avatarUrl} alt={agent.name} className={styles.seatAvatar} />
             <span><b>{agent.name}</b><small>{agent.roleTitle}</small></span>
             {speaking ? <em>▮▮▮▮</em> : null}
@@ -351,21 +354,21 @@ export default function DeliberationConsole({
           {humanAvatarUrl ? <Image src={humanAvatarUrl} width={42} height={42} alt={managerDisplayName} className={styles.managerAvatar} unoptimized /> : <span className={styles.managerMonogram}>YOU</span>}
           <span><b>{managerDisplayName}</b><small>Meeting Manager · Final authority</small></span>
         </div>
-        </div>{participants.length > SEATS.length ? <Button className={styles.extraParticipants} onClick={() => setRightCollapsed(false)}>All {participants.length} AI participants →</Button> : null}<div className={styles.stageStatus} role="status"><b>{active ? `${active.name} is speaking` : activeSpeaker === "CEO" ? `${managerDisplayName} has the floor` : roomState}</b><span>{lastAgentMessage ? excerpt(lastAgentMessage.content, 170) : progressText || "Boardroom ready for governed deliberation."}</span></div>
+        </div>{participants.length > SEATS.length ? <Button className={styles.extraParticipants} onClick={() => setRightCollapsed(false)}>All {participants.length} AI participants →</Button> : null}<div className={styles.stageStatus} role="status"><b>{active ? `${active.name} is ${voiceSelected ? "speaking" : "responding"}` : activeSpeaker === "CEO" ? `${managerDisplayName} has the floor` : roomState}</b><span>{lastAgentMessage ? excerpt(lastAgentMessage.content, 170) : progressText || "Boardroom ready for governed deliberation."}</span></div>
         {error ? <div className={styles.stageError} role="alert">{error}</div> : null}
         {focusRoom ? <Button className={styles.exitFocus} onClick={() => setFocusRoom(false)}>Exit Focus Room</Button> : null}
       </main>
 
       <aside className={styles.rightSidebar}>
         <Button aria-expanded={!rightCollapsed} className={styles.collapseRight} onClick={() => setRightCollapsed((v) => !v)} aria-label="Toggle participants panel">{rightCollapsed ? "‹" : "›"}</Button>
-        {!rightCollapsed ? <><div className={styles.participantHeader}><strong>Participants ({participants.length + 1})</strong></div><div className={styles.managerRow}>{humanAvatarUrl ? <Image src={humanAvatarUrl} width={42} height={42} alt={managerDisplayName} className={styles.listAvatar} unoptimized /> : <span className={styles.listMonogram}>YOU</span>}<div><b>{managerDisplayName}</b><small>Human CEO · Final authority</small></div></div><div className={styles.sectionLabel}>AI Agents</div><div className={styles.participantList}>{participants.map((agent) => { const speaking = activeSpeaker === agent.agentCode; return <Button key={agent.id} title={`${agent.name} · ${agent.roleTitle}`} aria-label={`Address ${agent.name}, ${agent.roleTitle}`} className={speaking ? styles.participantActive : ""} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }}><AgentPortrait agentCode={agent.agentCode} avatarUrl={agent.avatarUrl} alt={agent.name} className={styles.listAvatar} /><span><b>{agent.name}</b><small>{agent.roleTitle}</small></span>{speaking ? <em>Speaking</em> : <i title={agent.enabled ? "Present" : "Disabled"} />}</Button>; })}</div></> : null}
+        {!rightCollapsed ? <><div className={styles.participantHeader}><strong>Participants ({participants.length + 1})</strong></div><div className={styles.managerRow}>{humanAvatarUrl ? <Image src={humanAvatarUrl} width={42} height={42} alt={managerDisplayName} className={styles.listAvatar} unoptimized /> : <span className={styles.listMonogram}>YOU</span>}<div><b>{managerDisplayName}</b><small>Human CEO · Final authority</small></div></div><div className={styles.sectionLabel}>AI Agents</div><div className={styles.participantList}>{participants.map((agent) => { const speaking = activeSpeaker === agent.agentCode; return <Button key={agent.id} title={`${agent.name} · ${agent.roleTitle}`} aria-label={`Address ${agent.name}, ${agent.roleTitle}`} className={speaking ? styles.participantActive : ""} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }}><AgentPortrait agentCode={agent.agentCode} avatarUrl={agent.avatarUrl} alt={agent.name} className={styles.listAvatar} /><span><b>{agent.name}</b><small>{agent.roleTitle}</small></span>{speaking ? <em>{voiceSelected ? "Speaking" : "Responding"}</em> : <i title={agent.enabled ? "Present" : "Disabled"} />}</Button>; })}</div></> : null}
       </aside>
 
       <footer className={styles.controlDock}>
         <div className={styles.primaryControls}>
           {completed ? <Button className={styles.approveAction} onClick={() => { setRailMode("governance"); setRailOpen(true); }}>Review synthesis</Button> : null}
           <Button className={styles.nextSlideAction} onClick={() => setSlideOffset((v) => (v + 1) % slideCount)}>Next Slide →</Button>
-          <Button className={styles.nextAction} title={!canRun ? "Available while a governed session is ready or running" : "Run one authorized turn"} onClick={() => (chairHasFloor ? continueDiscussion() : stepMeeting())} disabled={running || !canRun}>{running ? "Agent working…" : "Next Action ↗"}</Button>
+          <Button className={styles.nextAction} title={voiceSelected ? "Use Start voice and speak to the chair" : !canRun ? "Available while a governed session is ready or running" : "Run one authorized turn"} onClick={() => (chairHasFloor ? continueDiscussion() : stepMeeting())} disabled={running || !canRun}>{running ? "Agent working…" : "Next Action ↗"}</Button>
         </div>
         <div className={styles.secondaryControls}>
           <Button onClick={() => running ? pauseAgents() : continueDiscussion()} disabled={!canRun || (running && paused)}>{running ? (paused ? "Pausing…" : "Ⅱ Pause") : "▷ Resume"}</Button>
@@ -381,16 +384,17 @@ export default function DeliberationConsole({
       <header className={styles.mobileHeader}><Button onClick={() => setNavOpen((v) => !v)}>☰</Button><div><small>RYTHM BOARDROOM</small><strong>{meetingTitle}</strong></div><Button onClick={() => setRailOpen((v) => !v)}>Notes</Button></header>
       <main className={styles.mobileMain}>
         <div className={styles.mobileRoomImage} aria-hidden="true" />
-        <div className={styles.mobileStatus} role="status">{active?.name ? `${active.name} · Speaking` : roomState} · {formatElapsed(elapsed)}</div>
+        <div className={styles.mobileStatus} role="status">{active?.name ? `${active.name} · ${voiceSelected ? "Speaking" : "Responding"}` : roomState} · {formatElapsed(elapsed)}</div>
         <PresentationScreen mobile slides={slideDeck} index={slideOffset} onCount={setMobileSlideCount} />
         <div className={styles.mobileSlideNav}><Button onClick={() => setSlideOffset((v) => Math.max(0, v - 1))} disabled={slideOffset === 0}>← Previous</Button><Button onClick={() => setSlideOffset((v) => (v + 1) % mobileSlideCount)}>Next Slide →</Button></div>
-        <details className={styles.mobilePeople}><summary>Participants · {participants.length + 1}</summary><p>{managerDisplayName} · Human CEO</p>{participants.map((agent) => <Button key={agent.id} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }} title={agent.roleTitle}>{agent.name} · {activeSpeaker === agent.agentCode ? "Speaking" : agent.roleTitle}</Button>)}</details>
+        <details className={styles.mobilePeople}><summary>Participants · {participants.length + 1}</summary><p>{managerDisplayName} · Human CEO</p>{participants.map((agent) => <Button key={agent.id} onClick={() => { setRecipient(agent.agentCode); managerIntervention(); }} title={agent.roleTitle}>{agent.name} · {activeSpeaker === agent.agentCode ? (voiceSelected ? "Speaking" : "Responding") : agent.roleTitle}</Button>)}</details>
         <details className={styles.mobilePeople}><summary>Agenda · {progressPct}%</summary><ol>{agendaItems.map((item, i) => <li key={i}>{item}</li>)}</ol></details>
         {error ? <p role="alert" className={styles.mobileError}>{error}</p> : null}
       </main>
       <div className={styles.mobileControls}><Button onClick={stepMeeting} disabled={!canRun || running}>{running ? "Working…" : "Next Action"}</Button><Button onClick={() => running ? pauseAgents() : continueDiscussion()} disabled={!canRun || (running && paused)}>{running ? "Pause" : "Resume"}</Button><Button onClick={managerIntervention}>Intervene</Button><Button onClick={() => { setRailMode("summary"); setRailOpen(true); }}>Summary</Button><Button onClick={() => setEndConfirm(true)} disabled={!awaitingChairClose || chairClosing}>End</Button></div>
     </div>
 
+    {voiceSelected && !voiceEnabled && meetingState === "running" && !completed ? <div className={styles.voicePilot} role="alert">Voice runtime is unavailable for this meeting. Text deliberation will not start automatically.</div> : null}
     {voiceEnabled && meetingState === "running" && ["ready", "running"].includes(status) ? <div className={styles.voicePilot} inert={endConfirm}>
       <VoiceMeeting sessionId={sessionId} autoStart={voiceAutoStart} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
         onActive={(active) => { setVoiceActive(active); if (active) setRailMode("transcript"); }}
@@ -416,7 +420,7 @@ export default function DeliberationConsole({
 
     <aside aria-label="Meeting notes and governance" inert={!railOpen || endConfirm} className={`${styles.liveRail} ${railOpen ? styles.liveRailOpen : ""}`}>
       <nav className={styles.railTabs}><Button className={railMode === "transcript" ? styles.railTabActive : ""} onClick={() => setRailMode("transcript")}>Live</Button><Button className={railMode === "summary" ? styles.railTabActive : ""} onClick={() => setRailMode("summary")}>Summary</Button><Button className={railMode === "governance" ? styles.railTabActive : ""} onClick={() => setRailMode("governance")}>Governance</Button><Button aria-label="Close meeting panel" onClick={() => setRailOpen(false)}>×</Button></nav>
-      {railMode === "transcript" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="ALL">To: Everyone</option>{participants.map((agent) => <option key={agent.id} value={agent.agentCode}>To: {agent.name}</option>)}</select><input ref={ceoInputRef} value={ceoText} onChange={(e) => setCeoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendCeoContribution(); } }} placeholder="Message, question, challenge or direction…" /><Button onClick={() =>sendCeoContribution()} disabled={voiceActive || ceoSending || ceoText.trim().length < 2}>{ceoSending ? "Sending…" : "Send"}</Button></div>{latest.length ? latest.map((m, index) => <article key={`${m.turnIndex}-${index}`} className={`${styles.liveMessage} ${m.speakerCode === "CEO" ? styles.liveMessageCeo : ""}`}><div><strong>{m.speakerName}</strong><span>R{m.roundNo}</span></div><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.content}</p></article>) : <p className={styles.railEmpty}>No transcript yet. Use Next Action or Play to begin.</p>}</div> : null}
+      {railMode === "transcript" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={recipient} onChange={(e) => setRecipient(e.target.value)}><option value="ALL">To: Everyone</option>{participants.map((agent) => <option key={agent.id} value={agent.agentCode}>To: {agent.name}</option>)}</select><input ref={ceoInputRef} value={ceoText} onChange={(e) => setCeoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendCeoContribution(); } }} disabled={voiceSelected} placeholder={voiceSelected ? "Use the voice panel to speak" : "Message, question, challenge or direction…"} /><Button onClick={() =>sendCeoContribution()} disabled={voiceSelected || voiceActive || ceoSending || ceoText.trim().length < 2}>{ceoSending ? "Sending…" : "Send"}</Button></div>{latest.length ? latest.map((m, index) => <article key={`${m.turnIndex}-${index}`} className={`${styles.liveMessage} ${m.speakerCode === "CEO" ? styles.liveMessageCeo : ""}`}><div><strong>{m.speakerName}</strong><span>R{m.roundNo}</span></div><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{m.content}</p></article>) : <p className={styles.railEmpty}>{voiceSelected ? "No transcript yet. Start voice, then speak." : "No transcript yet. Use Next Action or Play to begin."}</p>}</div> : null}
       {railMode === "summary" ? <div className={styles.railScroll}><div className={styles.railTools}><select value={summaryLanguage} onChange={(e) => setSummaryLanguage(e.target.value)}><option value="__meeting__">Meeting language</option><option value="English">English</option><option value="German">German</option><option value="Hungarian">Hungarian</option><option value="__other__">Other…</option></select>{summaryLanguage === "__other__" ? <input value={customSummaryLanguage} onChange={(e) => setCustomSummaryLanguage(e.target.value)} placeholder="Language" /> : null}<Button onClick={() =>requestSummary()} disabled={summarizing || voiceActive || messages.length < 2}>{summarizing ? "Working…" : "Generate summary"}</Button></div><div className={styles.summaryPane}>{summary || "No summary generated yet."}</div></div> : null}
       {railMode === "governance" ? <div className={styles.railScroll}><div className={styles.governancePane}><strong>Human CEO authority</strong><p>No Agent can finalize consequential decisions or authorize external actions.</p><strong>Legal triage</strong><p>{legalTriageReason || legalTriage}</p>{legalTriage === "recommended" && !legalReview ? <Button onClick={requestLegalReview} disabled={legalReviewRunning}>{legalReviewRunning ? "Running A-106…" : "Run A-106 review"}</Button> : null}{legalReview ? <><strong>{legalReview.outcome}</strong><p>{legalReview.executive_note}</p><p>{legalReview.risk_summary}</p></> : null}<p>Budget cap: ${budgetCapUsd.toFixed(2)}</p>{meetingState === "completed" ? <Button onClick={() => setDismissed(true)}>Open Human CEO decision form</Button> : null}</div></div> : null}
     </aside>

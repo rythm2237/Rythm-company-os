@@ -137,7 +137,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetFeedback, setBudgetFeedback] = useState("");
   const [active, setActive] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState("Start voice, then speak to the agents.");
   const [caption, setCaption] = useState("");
   const [liveText, setLiveText] = useState("");
   const [metrics, setMetrics] = useState<{ response?: number; interrupt?: number }>({});
@@ -212,8 +212,8 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         run.playback = undefined;
       };
       run.playback = { url, cancel: () => { clear(); resolve(false); } };
-      audio.onended = () => { clear(); resolve(true); };
-      audio.onerror = () => { clear(); reject(new Error("Agent audio could not play.")); };
+      audio.onended = () => { clear(); onSpeaker(""); setStatus("Agents are preparing the next response…"); resolve(true); };
+      audio.onerror = () => { clear(); reject(new Error("Agent audio could not play. Check browser audio output.")); };
       audio.onplaying = () => {
         if (endedAt !== undefined) setMetrics((prior) => ({ ...prior, response: Math.round(performance.now() - endedAt) }));
         onSpeaker(result.speakerCode ?? "");
@@ -222,7 +222,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         setCaption(result.content?.split("\n[Sources:")[0] ?? "");
       };
       audio.src = url;
-      void audio.play().catch((error: unknown) => { if (run.playback?.url === url) { clear(); reject(error); } });
+      void audio.play().catch((error: unknown) => { if (run.playback?.url === url) { clear(); reject(new Error(error instanceof DOMException && error.name === "NotAllowedError" ? "Browser blocked agent audio. Stop and start voice again, and allow site audio." : "Agent audio could not play. Check browser audio output.")); } });
     });
   }
 
@@ -242,13 +242,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         if (response.ok || response.status === 402) recorded = true;
         let turnId: string | undefined;
         let more = false;
+        let played = false;
         if (response.ok && response.headers.get("content-type")?.includes("application/x-ndjson")) {
           for await (const frame of voiceFrames(response)) {
             if (!isCurrent()) return;
             if (frame.humanMessage) onMessage(frame.humanMessage);
             if (frame.error) throw new Error(frame.error);
             if (frame.audio && !await play(run, frame, measureAt)) return;
-            if (frame.audio) measureAt = undefined;
+            if (frame.audio) { played = true; measureAt = undefined; }
             if (frame.turnId) turnId = frame.turnId;
           }
         } else {
@@ -257,13 +258,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
           turnId = turn.turnId;
           more = Boolean(turn.continue);
           if (turn.audio && !await play(run, turn, measureAt)) return;
-          if (turn.audio) measureAt = undefined;
+          if (turn.audio) { played = true; measureAt = undefined; }
         }
         if (!isCurrent()) return;
         if (!turnId) {
           if (more) continue;
           break;
         }
+        if (!played) throw new Error("No agent audio was played. Try speaking again.");
         const delivered = await postVoice(sessionId, run, "delivered", { eventId: turnId });
         if (delivered.message && runRef.current === run) onMessage(delivered.message);
         if (!isCurrent()) return;

@@ -137,7 +137,8 @@ export async function POST(request: Request) {
       return json({ sdp: connection.sdp });
     } catch {
       await step("stop");
-      return fail("OpenAI Realtime could not start. Text meeting controls remain available.", 502);
+      console.warn("[meeting-voice] realtime connection failed", { sessionId });
+      return fail("OpenAI Realtime could not start. Start voice again to retry.", 502);
     }
   }
 
@@ -355,6 +356,7 @@ export async function POST(request: Request) {
   } catch {
     // Failed or unheard speech cannot become evidence. Reservations remain charged.
     await step("discard", { eventId: turnId });
-    return fail(`Voice response stopped during ${phase}. Try another question or return to text.`, 502);
+    console.warn("[meeting-voice] response failed", { sessionId, phase });
+    return fail(`Voice response stopped during ${phase}. Try another question.`, 502);
   }
 }
