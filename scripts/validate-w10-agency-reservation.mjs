@@ -638,12 +638,17 @@ try {
       await page.locator('input[name="agentIds"][value="' + advisor.id + '"]').check();
       await page.getByLabel("Challenge depth").selectOption("1");
       await page.getByLabel("AI budget cap (USD)").fill("0.1");
-      await page.getByRole("button", { name: "Create & open Boardroom", exact: true }).click();
+      await page.getByRole("button", { name: "Create & choose meeting mode", exact: true }).click();
       await page.waitForURL(url => url.pathname === "/meetings/room" && !!url.searchParams.get("session"));
       const manualMeetingId = new URL(page.url()).searchParams.get("meeting");
       const manualSessionId = new URL(page.url()).searchParams.get("session");
-      const manualMeeting = result(await admin.from("meetings").select("organization_id,status").eq("id", manualMeetingId).single(), "Read browser-created meeting");
-      assert.deepEqual(manualMeeting, { organization_id: org.id, status: "running" });
+      const preparedMeeting = result(await admin.from("meetings").select("organization_id,status,meeting_mode").eq("id", manualMeetingId).single(), "Read prepared browser-created meeting");
+      assert.deepEqual(preparedMeeting, { organization_id: org.id, status: "draft", meeting_mode: "text" });
+      await page.getByRole("radio", { name: "Text meeting", exact: true }).check();
+      await page.getByRole("button", { name: "Start meeting", exact: true }).click();
+      await page.getByRole("button", { name: /^Next Action/ }).first().waitFor();
+      const manualMeeting = result(await admin.from("meetings").select("organization_id,status,meeting_mode").eq("id", manualMeetingId).single(), "Read browser-started text meeting");
+      assert.deepEqual(manualMeeting, { organization_id: org.id, status: "running", meeting_mode: "text" });
       const manualParticipants = result(await ownerClient.from("meeting_agent_participants").select("agent_id,session_role,explicitly_authorized_by_ceo")
         .eq("organization_id", org.id).eq("session_id", manualSessionId), "Read authorized meeting participants");
       assert.equal(manualParticipants.length, 2);
