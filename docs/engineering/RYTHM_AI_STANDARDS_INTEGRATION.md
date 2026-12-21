@@ -11,3 +11,8 @@ Do not run the central installer into this public checkout: that would copy priv
 ## Evidence boundary
 
 The reference is deliberately not a full integration or production-readiness certificate. The private audit and its evidence remain with the project owner. Missing activation or runtime evidence is NOT VERIFIED. Project-specific controls, release gates and human approvals remain in force.
+
+## Verification and exceptions
+Use an authorized read-only checkout outside the project. Set AI_STANDARDS_ROOT to its root. Run python3 scripts/check-reference.py before work and on resume. This checks local access, HEAD, cleanliness and approved contents. Independently confirm the authorized remote returns the locked commit via authenticated read. Record SHA, selected IDs, results and evidence privately. Metadata mode checks local wiring only. Neither mode activates skills or approves release.
+For an exception submit a review with control ID, scope, justification, mitigation, owner, evidence and expiry. Require dated owner and affected security/safety reviewer approval. Missing or expired decisions block affected work. No exception waives source verification, legal obligations or release gates. Revert the reference change as a unit for rollback.
+Keep the source location in authorized private configuration only.
