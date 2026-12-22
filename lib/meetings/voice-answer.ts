@@ -61,3 +61,23 @@ export function voiceEvidenceLimitation(language: string) {
   if (languageMatches(language,/hungarian|magyar/)) return "A rendelkezésre álló bizonyítékokkal nem tudtam igazolni a választ. Javaslom, hogy a döntés előtt ellenőrizzük a vonatkozó forrást.";
   return "I couldn't verify an answer from the available evidence. I suggest checking the relevant source before making a decision.";
 }
+
+// A separate wire contract prevents a conversational turn being emitted as
+// an uncited "response". Never reinterpret rejected factual output as a suggestion.
+export const suggestionSchema = {
+  name: "boardroom_suggestion",
+  schema: {
+    type: "object", additionalProperties: false,
+    properties: { kind: {type:"string", enum:["proposal"]}, speech:{type:"string"} },
+    required:["kind","speech"],
+  },
+};
+export function suggestionWireReply(raw:string) {
+  try {
+    const value = JSON.parse(raw);
+    if (value.kind !== "proposal" || typeof value.speech !== "string" ||
+        Object.keys(value).length !== 2 || value.speech.length > 380 ||
+        /\b(?:our (?:sales|revenue|budget|costs)|we (?:sold|spent|earned|achieved)|has been|was agreed|last quarter)\b/i.test(value.speech)) return "";
+    return JSON.stringify({...value,references:[],evidence_claims:[]});
+  } catch { return ""; }
+}

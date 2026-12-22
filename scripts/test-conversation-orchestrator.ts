@@ -83,3 +83,17 @@ test('mixed speech independently verifies facts and checks suggestion',()=>{
   assert.equal(check('The rollout date is March 19. || I suggest a rehearsal.'),null);
   assert.equal(check(claim.claim+' || We have 400 pallets.'),null);
 });
+
+import {suggestionSchema,suggestionWireReply} from '../lib/meetings/voice-answer';
+test('conversational schema cannot choose factual response on either attempt',async()=>{
+  assert.deepEqual(suggestionSchema.schema.properties.kind.enum,['proposal']);
+  const bad=asReply('response','We sold more than expected.',['T1'],[]);
+  const docs=[{id:'T1',summary:'Discuss a pilot.'}];
+  const baseline=await resolveVoiceAnswer(bad,docs,async()=>bad,true);
+  assert.deepEqual(baseline.rejected,[['speech_claim_mismatch_or_missing_claims'],['speech_claim_mismatch_or_missing_claims']]);
+  assert.equal(suggestionWireReply(bad),'');
+  assert.equal(suggestionWireReply(JSON.stringify({kind:'proposal',speech:'We sold more than expected.'})),'');
+  const fixed=await resolveVoiceAnswer(suggestionWireReply(bad),docs,async()=>suggestionWireReply(JSON.stringify({kind:'proposal',speech:'I suggest comparing a sample against source records.'})),true);
+  assert.equal(fixed.answer?.kind,'proposal');
+  assert.deepEqual(fixed.answer?.claims,[]);
+});
