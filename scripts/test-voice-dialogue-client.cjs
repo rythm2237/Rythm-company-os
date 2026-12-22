@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- This standalone Node CommonJS harness loads the DOM and bundler as CommonJS modules. */
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { buildSync } = require("esbuild");

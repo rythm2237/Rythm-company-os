@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- The CommonJS loader hook substitutes only external dependencies before loading the real route. */
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { randomUUID } = require("node:crypto");
