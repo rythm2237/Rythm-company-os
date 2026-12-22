@@ -97,3 +97,49 @@ test('conversational schema cannot choose factual response on either attempt',as
   assert.equal(fixed.answer?.kind,'proposal');
   assert.deepEqual(fixed.answer?.claims,[]);
 });
+
+import {usesProposalContract} from '../lib/meetings/conversation-intent';
+import {composeClaimSpeech,inspectSuggestion} from '../lib/meetings/voice-answer';
+
+test('advice contract is stable for the whole round, including group follow-ups',()=>{
+  const question='Which teams should take part in the pilot?';
+  for(const [text,automatic] of [['Discuss the collection plan',true],[question,false],['Do you all have any ideas about that?',false]] as const) {
+    const context=discussionContext(text,question,roster,automatic);
+    const intent=interpretChairUtterance(text,roster,false);
+    assert.ok(usesProposalContract(context.mode,intent.kind));
+    if(text.includes('you all')){
+      assert.equal(intent.kind,'team_discussion');
+      assert.equal(context.subject,question);
+    }
+  }
+  for(const text of ['Which departments are involved?','What did we approve?','Which teams should we ask about actual costs?']){
+    assert.equal(discussionContext(text,'',roster).mode,'evidence');
+  }
+  assert.equal(discussionContext('Any ideas?','What did we approve?',roster).mode,'evidence');
+  assert.equal(usesProposalContract('proposal','summary'),false);
+});
+test('attribute proposal rejection without logging speech or allowing unsafe repair',async()=>{
+  const wire=(speech:string)=>JSON.stringify({kind:'proposal',speech});
+  for(const [speech,reason] of [['','proposal_empty'],['a'.repeat(381),'proposal_length'],['Schedule 3 tests','proposal_digits'],['We have capacity','proposal_guard'],['We sold stock','proposal_company_statement']]){
+    assert.deepEqual(inspectSuggestion(wire(speech)),{reason,wire:''});
+  }
+  assert.equal(inspectSuggestion('{').reason,'proposal_json');
+  assert.equal(inspectSuggestion(asReply('response','Unverified')).reason,'proposal_shape');
+  let repairs=0;
+  const answer=await resolveVoiceAnswer(suggestionWireReply(wire('We have capacity')),[],async()=>{
+    repairs++;
+    return suggestionWireReply(wire('I suggest inviting Operations to check handoffs.'));
+  },true);
+  assert.equal(repairs,1);
+  assert.equal(answer.answer?.kind,'proposal');
+});
+test('server composes only covered claims, never discards unverified spoken content',()=>{
+  const docs=[{id:'D1',summary:'The pilot includes 12 stores.'}];
+  const claim={claim:docs[0].summary,source_document_id:'D1',source_excerpt:docs[0].summary};
+  const check=(c:typeof claim,speech='')=>assessVoiceAnswer(composeClaimSpeech(asReply('response',speech,['D1'],[c])),docs).answer;
+  assert.equal(check(claim)?.speech,claim.claim);
+  assert.equal(check({...claim,claim:'The pilot includes 20 stores.'}),null);
+  assert.equal(check({...claim,source_document_id:'OTHER'}),null);
+  assert.equal(check(claim,claim.claim+' The budget is approved.'),null);
+  assert.equal(check({...claim,source_excerpt:'unrelated'}),null);
+});

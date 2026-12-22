@@ -17,8 +17,8 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { voicePilotEnabled } from "@/lib/meetings/voice-config";
 import { connectVoiceTranscription, disconnectVoiceTranscription, openVoicePcm, synthesizeVoice } from "@/lib/meetings/voice-openai";
-import { suggestionSchema, suggestionWireReply } from "@/lib/meetings/voice-answer";
-import { discussionContext } from "@/lib/meetings/conversation-intent";
+import { suggestionSchema, inspectSuggestion, composeClaimSpeech } from "@/lib/meetings/voice-answer";
+import { discussionContext, usesProposalContract } from "@/lib/meetings/conversation-intent";
 import { clarifyVoiceSpeech, evidenceQuery, nextVoiceAgent, requiresVoiceClarification, voiceReplySchema, voiceForAgent, uncertainSpeechMarker, type VoiceAgent } from "@/lib/meetings/voice-turn";
 
 export const dynamic = "force-dynamic";
@@ -231,7 +231,7 @@ export async function POST(request: Request) {
   const priorDelivered = rows.filter(row => row.message_type === "voice_turn" && row.content !== voiceEvidenceLimitation(session.language));
   const lastDelivered = priorDelivered.at(-1);
   const followup = ["follow_up","clarification","correction","disagreement"].includes(intent.kind);
-  const contextualRecipient = followup && !state.addressed_agent && lastDelivered?.agent_id ? lastDelivered.agent_id : null;
+  const contextualRecipient = followup && (context.mode !== "proposal" || context.continuation) && !state.addressed_agent && lastDelivered?.agent_id ? lastDelivered.agent_id : null;
   const summaryRecipient = intent.kind === "summary" ? agents.find(a=>["synthesizer","facilitator"].includes(a.session_role))?.id : null;
   const selectedRecipient = state.addressed_agent ?? context.inherited ?? contextualRecipient ?? summaryRecipient ?? null;
   const lastSpeaker = rows.findLast((row) => row.message_type === "voice_turn")?.agent_id;
@@ -335,9 +335,17 @@ export async function POST(request: Request) {
     ]);
     phase = "text inference";
     const agentPolicy = voiceAgentPolicy(dryRunModel, allowance, agent.id, agent.role_title);
-    const suggestionOnly = context.mode === "proposal" && (automatic ? state.used_agents.length === 0
-      : intent.kind !== "summary" && (Boolean(selectedRecipient) || state.used_agents.length === 0));
-    const normalizeReply = (raw:string) => suggestionOnly ? suggestionWireReply(raw) : raw;
+    const suggestionOnly = usesProposalContract(context.mode,intent.kind);
+    let rejectedProposal: string | null = null;
+    const normalizeReply = (raw:string) => {
+      if (!suggestionOnly) return composeClaimSpeech(raw);
+      const inspected = inspectSuggestion(raw);
+      rejectedProposal = inspected.reason;
+      if (inspected.reason) console.warn("[meeting-voice] proposal rejected", {
+        turnId,correlationId:inferenceCorrelationId,reason:inspected.reason,automatic
+      });
+      return inspected.wire;
+    };
     const getReply = (correction?: string) => executeAiRequest({
       organizationId,
       actor: { type: "agent", userId: user.id, agentId: agent.id },
@@ -347,8 +355,12 @@ export async function POST(request: Request) {
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
         ...(suggestionOnly ? [
-          "Return exactly kind=proposal and speech in JSON. No other fields. Give one concrete action and its potential benefit in your own role, in the meeting language, at most 380 characters. Use no digits, references, company facts or promises. Treat prior answers as discussion only. Build on the last substantive topic or the current agenda when invited to give your view. Never claim authority or take action.",
-          ...(correction ? ["The previous format or content failed validation. Offer a simpler, distinct suggested action without factual assertions."] : []),
+          "Return exactly kind=proposal and speech in JSON, in the meeting language. Aim for under 180 characters. Give a specific suggested action and its potential benefit. No digits, references, company facts or promises. Never claim authority or take action.",
+          spokenTurnInstructions(automatic, Boolean(selectedRecipient)),
+          automatic ? "Stay on agendaItem. Add a different perspective to the last contribution. If closing the round, propose a next step and invite chair input." :
+            "Answer the chairTurn directly. Resolve short follow-ups against followUpSubject before the agenda. For a request about who to involve, suggest functional roles and why, without claiming they exist at the company.",
+          "Avoid the phrases approved, confirmed, guaranteed, according to, we have, is already, has been, was agreed. Treat prior answers as discussion only.",
+          ...(correction ? [`Rejected constraint: ${rejectedProposal ?? "format"}. Use a single short sentence under 120 characters. Suggest an action, with no report of past or current conditions.`] : []),
         ] : [
         "Return only JSON with kind (response, proposal, clarify, or pass), speech (at most 380 characters), references (up to six input reference IDs), and evidence_claims.",
         "For each material fact, evidence_claims must contain an object with claim, source_document_id (a reference in references), and source_excerpt. Copy a short exact, contiguous substring of the cited input text, preserving its words. Use an empty array for questions and proposals without factual claims.",
@@ -357,7 +369,7 @@ export async function POST(request: Request) {
         "Support material facts with the supplied project evidence or an attributable chair statement. An earlier agent's claim is not independent evidence.",
         "Use one coherent conversational turn: one or two short sentences, no bullet lists, headings, read-out citations or filler apologies. Begin with your substantive point and end naturally.",
         ...(findings.length ? ["Shared findings apply to their source project only. State the source department and its record status when citing one. Ask for clarification if a possible conflict or duplicate is uncertain. A shared finding never changes this project's decision status."] : []),
-        "For factual responses use response, cite authorized source excerpts, and concatenate all claims in spoken order. For a non-factual recommendation or general professional suggestion use proposal with empty references and claims: speak in first person as a suggestion, not as an organizational fact or promise. If evidence is missing, explicitly say so and offer a next step, not a request to repeat clear speech. Clarify only a specific unresolved detail.",
+        "For factual responses use response, cite authorized source excerpts, put all spoken text into ordered claims and leave speech empty. The server reads those claims verbatim. For a non-factual recommendation or general professional suggestion use proposal with empty references and claims: speak in first person as a suggestion, not as an organizational fact or promise. If evidence is missing, explicitly say so and offer a next step, not a request to repeat clear speech. Clarify only a specific unresolved detail.",
         automatic ? "Discuss the current agenda item without waiting for a question. Engage with previous delivered turns. The facilitator speaking last should summarize agreement, disagreement and the next proposed step, without making a binding decision." : "Answer the chairTurn as spoken. The agenda and decision question are context only. If the latest speech is garbled or has an unclear reference, ask the chair which detail they mean. Do not answer a previous question.",
         "For follow-ups resolve references to the most recent delivered answer; distinguish an agent’s prior proposal from fact. Respect speechPreference and never pass when explicitly addressed.",
         "Use the latest confirmed clarification to revise earlier analysis. Pass if the previous participant answered fully and you have no relevant addition, unless addressed directly.",
@@ -375,6 +387,7 @@ export async function POST(request: Request) {
         role: agent.role_title, name: agent.display_name ?? agent.name, purpose: agent.purpose, workStyle: agent.work_style,
         meeting: meeting.title, agenda, language: session.language, question: session.decision_question,
         chairTurn: chair ? `T${chair.turn_index}` : null, directlyAddressed: selectedRecipient === agent.id, intent, recentDeliveredTurn: lastDelivered?.turn_index??null, speechPreference:progress.preference,
+        followUpSubject: context.subject,
         discussionMode: automatic ? "autonomous_agenda" : "chair_question", agendaItem: agenda,
         facilitationRole: ["synthesizer", "facilitator"].includes(agent.session_role), previousTurn: turns.at(-1)?.ref,
         turns, evidence, ...(findings.length ? { authorizedSharedFindings: findings } : {}),
@@ -400,7 +413,7 @@ export async function POST(request: Request) {
     timings.inferenceMs=Math.round(performance.now()-inferenceStarted);
     phase = "response validation";
     const resolved = await resolveVoiceAnswer(normalizeReply(initial.outputText), documents, async feedback => {
-      console.info("[meeting-voice] validation repair", {correlationId:inferenceCorrelationId,turnId,mode:context.mode,automatic});
+      console.info("[meeting-voice] validation repair", {correlationId:inferenceCorrelationId,turnId,mode:context.mode,contract:suggestionOnly?"proposal":"grounded",automatic});
       phase = "response repair";
       const { data: currentTurn } = await admin.from("meeting_voice_runs").select("session_id")
         .eq("session_id", sessionId).eq("organization_id", organizationId).eq("chair_id", user.id)
@@ -427,7 +440,7 @@ export async function POST(request: Request) {
       return speech + (cited ? `\n[Sources: ${cited}]` : "");
     };
     if (answer.kind === "clarify" && ((automatic && repeatedClarification(previousClarifications,answer.speech)) || !/[?؟]$/.test(answer.speech))) return await recover("Please type the specific detail or ask a different question; the previous clarification did not resolve it.");
-    if (automatic && answer.kind !== "clarify" && repeatedClarification(previousClarifications, answer.speech)) return await recover("That point was already discussed. Ask a follow-up or continue the agenda.");
+    if (automatic && answer.kind !== "clarify" && repeatedClarification(previousClarifications.map(text=>text.replace(/^(?:My suggestion|پیشنهاد من):\s*/i,"")), answer.speech)) return await recover("That point was already discussed. Ask a follow-up or continue the agenda.");
     const speech = answer.kind === "proposal" ? (/persian|farsi|فارسی/i.test(session.language)?"پیشنهاد من: ":"My suggestion: ")+answer.speech : answer.speech;
     const content = withSources(speech, answer.references);
     return await sendSpeech(speech, content, answer.kind === "clarify");

@@ -46,7 +46,7 @@ export function interpretChairUtterance(text:string,agents:readonly VoiceAgent[]
   if (resolution.ambiguous || (uncertain && s.split(/\s+/).length<4)) kind='ambiguous';
   else if(command) kind='command';
   else if(/\b(?:summary|summarize|recap)\b|خلاصه/u.test(s)) kind='summary';
-  else if(/\b(?:whole team|everyone|all of you)\b|همه تیم/u.test(s)) kind='team_discussion';
+  else if(/\b(?:whole team|everyone|all of you|you guys|you all)\b|همه تیم/u.test(s)) kind='team_discussion';
   else if(/\b(?:i disagree|don't agree|disagree with)\b|مخالفم/u.test(s)) kind='disagreement';
   else if(/\b(?:i meant|actually|correction|that's not)\b|منظورم/u.test(s)) kind='correction';
   else if(/\b(?:i agree|that's right)\b|موافقم/u.test(s)) kind='agreement';
@@ -74,12 +74,19 @@ export function repeatedClarification(previous:string[],candidate:string) {
 // Resolve only a short continuation of the adjacent chair turn in this agenda.
 export function discussionContext(text:string, previous:string, agents:readonly VoiceAgent[], automatic=false) {
   const clean = norm(text).replace(/[.!?؟]+$/, "");
-  const continuation = /^(?:what do you think|your thoughts|how about you|نظرت چیه)$/.test(clean);
+  const continuation = /^(?:what do you think|your thoughts|how about you|(?:do you(?: guys| all)? have )?any ideas?(?: about (?:it|this|that))?|نظرت چیه)$/.test(clean);
   const fragment = /^(?:and|و)\s+/.test(clean) && resolveParticipant(text,agents).agent;
-  const inherited = !automatic && continuation && /^(?:and|و)\s+/i.test(previous)
+  const inherited = !automatic && !/\b(?:you guys|you all)\b/.test(clean) && continuation && /^(?:and|و)\s+/i.test(previous)
     ? resolveParticipant(previous,agents).agent?.id : undefined;
-  const mode = /\b(?:how much|how many|actual|confirmed|did we|our revenue|our costs|approved|when did)\b/.test(clean) ? "evidence"
-    : automatic || continuation || fragment || /\b(?:idea|opinion|suggest|recommend|should we|brainstorm|proposal|think)\b|پیشنهاد|نظر/.test(clean) ? "proposal"
+  const factual = (q:string) => /\b(?:how much|how many|actual|confirmed|did we|our revenue|our costs|approved|when did|already|currently|which (?:teams?|departments?) (?:are|is|was|were)|what (?:is|was) our)\b/.test(norm(q));
+  const advice = /\b(?:ideas?|opinions?|suggest(?:ions?)?|recommend(?:ations?)?|should|would you|could we|brainstorm|proposal|think|ought to)\b|پیشنهاد|نظر/.test(clean);
+  const related = Boolean(fragment || continuation);
+  const mode = factual(clean) || (related && factual(previous)) ? "evidence"
+    : automatic || related || advice ? "proposal"
     : /^(hi|hello|سلام)$/.test(clean) ? "greeting" : "discussion";
-  return {mode, inherited, continuation:Boolean(fragment || continuation)};
+  return {mode, inherited, continuation:related, subject:related ? previous.slice(0,500) : ""};
+}
+
+export function usesProposalContract(mode:string,kind:ConversationIntent["kind"]) {
+  return mode==="proposal" && !["summary","clarification","correction","command","ambiguous"].includes(kind);
 }

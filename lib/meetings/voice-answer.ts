@@ -31,7 +31,7 @@ export function assessVoiceAnswer(raw: string, documents: MeetingSourceDocument[
 export async function resolveVoiceAnswer(initial: string, documents: MeetingSourceDocument[], repair: (feedback: string) => Promise<string>, mustRespond = false) {
   const first = assessVoiceAnswer(initial, documents, mustRespond);
   if (first.answer) return { answer: first.answer, rejected: [] as string[][] };
-  const repaired = await repair(`The previous answer was rejected (${first.reasons.join(", ")}). Do not repeat unsupported claims. ${mustRespond ? "A substantive reply is required; do not pass." : ""} If the task is a discussion opener, general recommendation or opinion, give a concrete non-factual proposal now (kind=proposal, empty references and evidence_claims). If the chair asks for a factual answer, only use authorized source excerpts: speech must be exactly the claim strings joined with one space. If the fact cannot be supported, offer a useful next step as a proposal without asserting it. Do not ask the chair to rephrase clear speech just because validation failed.`);
+  const repaired = await repair(`The previous answer was rejected (${first.reasons.join(", ")}). Do not repeat unsupported claims. ${mustRespond ? "A substantive reply is required; do not pass." : ""} If the task is a discussion opener, general recommendation or opinion, give a concrete non-factual proposal now (kind=proposal, empty references and evidence_claims). If the chair asks for a factual answer, only use authorized source excerpts: leave speech empty for server composition or use exactly the claim strings joined with one space. If the fact cannot be supported, offer a useful next step as a proposal without asserting it. Do not ask the chair to rephrase clear speech just because validation failed.`);
   const second = assessVoiceAnswer(repaired, documents, mustRespond);
   return { answer: second.answer, rejected: [first.reasons, ...(second.answer ? [] : [second.reasons])] };
 }
@@ -72,12 +72,35 @@ export const suggestionSchema = {
     required:["kind","speech"],
   },
 };
-export function suggestionWireReply(raw:string) {
+export function inspectSuggestion(raw:string) {
   try {
     const value = JSON.parse(raw);
-    if (value.kind !== "proposal" || typeof value.speech !== "string" ||
-        Object.keys(value).length !== 2 || value.speech.length > 380 ||
-        /\b(?:our (?:sales|revenue|budget|costs)|we (?:sold|spent|earned|achieved)|has been|was agreed|last quarter)\b/i.test(value.speech)) return "";
-    return JSON.stringify({...value,references:[],evidence_claims:[]});
-  } catch { return ""; }
+    if (!value || value.kind !== "proposal" || typeof value.speech !== "string" ||
+        Object.keys(value).length !== 2) return {reason:"proposal_shape",wire:""};
+    const speech = value.speech.trim();
+    if (!speech) return {reason:"proposal_empty",wire:""};
+    if (speech.length > 380) return {reason:"proposal_length",wire:""};
+    if (/\d/.test(speech)) return {reason:"proposal_digits",wire:""};
+    if (/\b(?:our (?:sales|revenue|budget|costs)|we (?:sold|spent|earned|achieved)|has been|was agreed|last quarter)\b/i.test(speech))
+      return {reason:"proposal_company_statement",wire:""};
+    const wire = JSON.stringify({kind:"proposal",speech,references:[],evidence_claims:[]});
+    try { parseVoiceReply(wire,new Set()); }
+    catch { return {reason:"proposal_guard",wire:""}; }
+    return {reason:null,wire};
+  } catch { return {reason:"proposal_json",wire:""}; }
+}
+export function suggestionWireReply(raw:string) {
+  return inspectSuggestion(raw).wire;
+}
+
+// Compose only from structured claims when the model explicitly leaves speech
+// blank. Nonempty speech still needs exact coverage. Never strip a rejected suffix.
+export function composeClaimSpeech(raw:string) {
+  try {
+    const value=JSON.parse(raw);
+    if (value.kind!=="response" || value.speech!=="" || !Array.isArray(value.evidence_claims)
+      || !value.evidence_claims.length || value.evidence_claims.length>6) return raw;
+    const speech=value.evidence_claims.map((item: {claim:string})=>item.claim.trim()).join(" ");
+    return JSON.stringify({...value,speech});
+  } catch { return raw; }
 }
