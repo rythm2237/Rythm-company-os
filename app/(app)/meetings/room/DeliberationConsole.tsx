@@ -23,6 +23,7 @@ type Props = {
   meetingMode: "text" | "voice";
   voiceEnabled?: boolean;
   voiceAutoStart?: boolean;
+  typedPilot?: boolean;
   discoveryEnabled?: boolean;
   discovery?: MeetingFinding[] | null;
   initialVoiceSummary?: string;
@@ -79,7 +80,7 @@ async function postMeetingTurn(sessionId: string) {
 
 export default function DeliberationConsole({
   sessionId, meetingMode, meetingStatus, initialStatus, initialMessages, initialError, meetingTitle, decisionQuestion,
-  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, voiceAutoStart, initialVoiceSummary, discoveryEnabled, discovery,
+  maxRounds, budgetCapUsd, participants, meetingAgenda = [], meetingStartedAt, humanAvatarUrl, humanName, voiceEnabled, typedPilot, voiceAutoStart, initialVoiceSummary, discoveryEnabled, discovery,
 }: Props) {
   const router = useRouter();
   const pauseRef = useRef(false);
@@ -404,7 +405,7 @@ export default function DeliberationConsole({
 
     {voiceSelected && !voiceEnabled && meetingState === "running" && !completed ? <div className={styles.voicePilot} role="alert">Voice runtime is unavailable for this meeting. Text deliberation will not start automatically.</div> : null}
     {voiceEnabled && meetingState === "running" && ["ready", "running"].includes(status) ? <div className={styles.voicePilot} inert={endConfirm}>
-      <VoiceMeeting sessionId={sessionId} autoStart={voiceAutoStart} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
+      <VoiceMeeting typedPilot={typedPilot} sessionId={sessionId} autoStart={voiceAutoStart} participants={participants.filter((agent) => agent.enabled)} disabled={running || ceoSending || summarizing}
         onActive={(active) => { setVoiceActive(active); if (active) setRailMode("transcript"); }}
         onSpeaker={setActiveSpeaker} onProgress={(index,count,deferred)=>setVoiceAgenda(current=>({index,count,deferred:deferred??current.deferred}))} onSlide={delta=>setSlideOffset(v=>Math.max(0,Math.min(slideCount-1,v+delta)))} onMessage={(message) => {
           const agent = participants.find((participant) => participant.id === message.agent_id);

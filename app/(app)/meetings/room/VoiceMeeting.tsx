@@ -65,6 +65,7 @@ type Floor = {
 type TranscriptionChunk = { floor: Floor; id: string; final: boolean; done?: boolean; text?: string; uncertain?: boolean };
 
 type Run = {
+  typedOnly?: boolean;
   id: string;
   sequence: number;
   peer: RTCPeerConnection;
@@ -90,6 +91,7 @@ type Props = {
   participants: Participant[];
   disabled: boolean;
   autoStart?: boolean;
+  typedPilot?: boolean;
   onActive: (active: boolean) => void;
   onSpeaker: (code: string) => void;
   onMessage: (message: Message) => void;
@@ -140,7 +142,7 @@ function disposeRun(run: Run, preserveContext = false) {
   run.peer.close();
 }
 
-export default function VoiceMeeting({ sessionId, participants, disabled, autoStart, onActive, onSpeaker, onMessage, onProgress,onSlide }: Props) {
+export default function VoiceMeeting({ sessionId, participants, disabled, autoStart, typedPilot, onActive, onSpeaker, onMessage, onProgress,onSlide }: Props) {
   const runRef = useRef<Run | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const recipientRef = useRef("");
@@ -349,6 +351,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       if(isCurrent()){
         if(needsChair) {setRecovery(true);setStatus("The discussion is waiting for your input. Ask another question, supply evidence, or resume the agenda.");}
         else if(floor.automatic&&run.agendaIndex<=startingAgenda) setStatus("The agenda item is not yet complete. Speak to the agents to continue.");
+        else if(run.typedOnly) setStatus("Ready for the next typed question.");
         else { resumeAgenda=true; setStatus(run.agendaPaused?"Agenda paused. Speak or resume.":"Preparing the next discussion…"); }
       }
     } catch(error){
@@ -375,23 +378,25 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     const floor:Floor={eventId,ready,endedAt:now,finalized:true,chunks:[],lastCommitAt:now,abort:new AbortController()};
     run.floor=floor;setTyped("");setRecovery(false);void respond(run,floor,text.trim(),false);
   }
-  async function start(preparedContext?: AudioContext) {
+  async function start(preparedContext?: AudioContext, typedOnly = false) {
+    if (typedOnly && !typedPilot) return;
     if (runRef.current || disabled || preflightRef.current || savingRef.current) {
       void preparedContext?.close().catch(() => undefined);
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || typeof AudioContext === "undefined") {
+    if ((!typedOnly && !navigator.mediaDevices?.getUserMedia) || typeof RTCPeerConnection === "undefined" || typeof AudioContext === "undefined") {
       setStatus("Voice requires a supported browser and a secure connection.");
       void preparedContext?.close().catch(() => undefined);
       return;
     }
     const audioContext = preparedContext ?? new AudioContext();
     void audioContext.resume().catch(()=>undefined);
-    const preflight=new AbortController();preflightRef.current=preflight;setStarting(true);setStatus("Checking model readiness and budget before opening the microphone…");
+    const preflight=new AbortController();preflightRef.current=preflight;setStarting(true);setStatus(typedOnly ? "Checking model readiness and budget…" : "Checking model readiness and budget before opening the microphone…");
     try {
       const result=await parseResponse(await voiceRequest(sessionId,crypto.randomUUID(),"budget",{},false,preflight.signal));
       if(preflight.signal.aborted) {void audioContext.close().catch(()=>undefined);return;}
       if(!result.budget) throw new Error("Voice budget could not be verified.");
+      if (typedOnly && (result.budget.cap > 1 || result.budget.used !== 0)) throw new Error("Typed pilot requires an unused meeting capped at $1 or less.");
       setBudget(result.budget);applyProgress(result);
       if(!voiceStartAllowed(result.budget)) {
         void audioContext.close().catch(()=>undefined);setBudgetBlocked(true);
@@ -402,13 +407,16 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       void audioContext.close().catch(()=>undefined);
       if(!preflight.signal.aborted)setStatus(error instanceof Error?error.message:"Voice budget could not be verified.");return;
     } finally {preflightRef.current=null;setStarting(false);}
-    const run: Run = { id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [], transcripts: new Map(), agendaIndex:0, agendaCount:0, agendaPaused:false,lastBufferClear:0 };
+    const run: Run = { typedOnly, id: crypto.randomUUID(), sequence: 0, peer: new RTCPeerConnection(), lastLoudAt: 0, committing: [], transcripts: new Map(), agendaIndex:0, agendaCount:0, agendaPaused:false,lastBufferClear:0 };
     run.audioContext = audioContext;
     runRef.current = run;
     recipientRef.current = "";
-    setActive(true); onActive(true); setAgendaPaused(false); setMetrics({}); setStatus("Connecting microphone…");
+    setActive(true); onActive(true); setAgendaPaused(false); setMetrics({}); setStatus(typedOnly ? "Connecting with typed input only…" : "Connecting microphone…");
     try {
-      const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      // Keep the normal server connection, entitlement and reservation checks.
+      // The test stream has no input source and cannot capture room sound.
+      const microphone = typedOnly ? audioContext.createMediaStreamDestination().stream
+        : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       if (runRef.current !== run) { microphone.getTracks().forEach((track) => track.stop()); return; }
       run.microphone = microphone;
       for (const track of microphone.getAudioTracks()) {
@@ -442,7 +450,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         }
       }
 
-      run.silenceTimer = window.setInterval(() => {
+      if (!typedOnly) run.silenceTimer = window.setInterval(() => {
         if (runRef.current !== run || audioContext.state !== "running" || channel.readyState !== "open") return;
         analyser.getFloatTimeDomainData(waveform);
         const level = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
@@ -483,10 +491,10 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
           run.lastBufferClear=now;
         }
       }, 50);
-      channel.onopen = () => { if (runRef.current === run) { setStatus("Voice connected. Preparing the agenda…"); scheduleAgenda(run,800); } };
-      channel.onclose = () => { if (runRef.current === run) void stop("Voice connection lost. Start voice to reconnect."); };
+      channel.onopen = () => { if (!typedOnly && runRef.current === run) { setStatus("Voice connected. Preparing the agenda…"); scheduleAgenda(run,800); } };
+      channel.onclose = () => { if (!typedOnly && runRef.current === run) void stop("Voice connection lost. Start voice to reconnect."); };
       run.peer.onconnectionstatechange = () => {
-        if (runRef.current === run && ["disconnected", "failed"].includes(run.peer.connectionState)) {
+        if (!typedOnly && runRef.current === run && ["disconnected", "failed"].includes(run.peer.connectionState)) {
           void stop("Voice connection lost. Start voice to reconnect.");
         }
       };
@@ -535,6 +543,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       await run.peer.setRemoteDescription({ type: "answer", sdp: result.sdp });
       if (runRef.current === run) {
         void readBudget(run.id);
+        if (typedOnly) {
+          // Typed questions and synthesized audio use HTTP, independent of the
+          // transcription channel. Start only after the server authorizes the run.
+          setStatus("Typed pilot · microphone off. Preparing the agenda…");
+          scheduleAgenda(run,800);
+          run.timer = window.setTimeout(() => void stop("Typed pilot time limit reached."), connectionMs);
+          return;
+        }
         const renew = async () => {
           if (runRef.current !== run) return;
           if (run.playback || run.floor?.responding || (run.floor && run.floor.endedAt === undefined)) {
@@ -599,6 +615,8 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         onClick={() => { pendingBudget.current = null; setBudgetBlocked(false); return active ? void stop() : void start(); }}>
         {active ? "Stop voice" : starting ? "Checking budget…" : "Start voice"}
       </button>
+      {typedPilot && !active ? <button type="button" className="secondary-button" disabled={disabled || starting || budgetSaving}
+        onClick={() => void start(undefined, true)}>Start typed pilot · no microphone</button> : null}
       {active ? <label>Address <select defaultValue="" onChange={(event) => { recipientRef.current = event.target.value; }}>
         <option value="">Entire meeting</option>
         {participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.name}</option>)}

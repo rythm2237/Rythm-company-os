@@ -61,3 +61,16 @@ test("capture and server start share readiness; typed turns share gateway; voice
   assert.match(client,/!error.retryable\) \{ await stop\(error.message\)/);
   assert.ok(exit.indexOf('resolved.meeting.meeting_mode === "voice"')<exit.indexOf('after(async'));
 });
+
+test('typed pilot is preview-only, requires a fresh capped session and never renews automatically',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const folder='app/(app)/meetings/room/';
+  const page=await readFile(folder+'page.tsx','utf8');
+  const client=await readFile(folder+'VoiceMeeting.tsx','utf8');
+  assert.match(page,/typedPilot=\{voiceEnabled && process\.env\.VERCEL_ENV === "preview" && process\.env\.NEXT_PUBLIC_SUPABASE_URL === "https:\/\/viqjdgohtxqkrdgwtull\.supabase\.co"\}/);
+  assert.match(client,/if \(typedOnly && !typedPilot\) return/);
+  assert.match(client,/typedOnly && \(result.budget.cap > 1 \|\| result.budget.used !== 0\)/);
+  assert.match(client,/typedOnly \? audioContext.createMediaStreamDestination\(\).stream\s*: await navigator.mediaDevices.getUserMedia/);
+  assert.match(client,/if \(!typedOnly\) run.silenceTimer/);
+  assert.match(client,/Typed pilot time limit reached[\s\S]{1,60}return;\s*\}\s*const renew/);
+});
