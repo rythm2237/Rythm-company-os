@@ -27,7 +27,7 @@ export function providersForJob(feature: AiGatewayFeature, tenant?: TenantAiPoli
   return providers.filter((provider) => tenant?.allowedProviders?.includes(provider) ?? true);
 }
 
-export function checkProviderAttempt(decision: RoutingDecision, policy: {
+export function checkProviderAttempt(decision: Pick<RoutingDecision, "selectedProvider" | "selectedModel">, policy: {
   feature: AiGatewayFeature;
   tenant?: TenantAiPolicy;
   agent?: AgentRoutingPolicy;

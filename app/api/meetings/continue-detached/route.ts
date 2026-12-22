@@ -11,7 +11,7 @@ async function resolveSession(request: Request, meetingId: string) {
   const auth = await resolveOwnerApiOrganizationContext();
   if (!auth.ok) return { ok: false as const, response: NextResponse.json({ ok: false, error: auth.error }, { status: auth.status }) };
   const { data: meeting } = await auth.supabase.from("meetings")
-    .select("id,status")
+    .select("id,status,meeting_mode")
     .eq("id", meetingId)
     .eq("organization_id", auth.organizationId)
     .maybeSingle();
@@ -43,6 +43,9 @@ export async function POST(request: Request) {
   const resolved = await resolveSession(request, meetingId);
   if (!resolved.ok) return resolved.response;
   const sessionId = resolved.session?.id ?? "";
+  // Voice depends on the active browser connection; never start text deliberation
+  // when the user leaves a voice room. Client teardown closes audio and stops the run.
+  if (resolved.meeting.meeting_mode === "voice") return NextResponse.json({ok:true,meetingId,sessionId:sessionId||null,detached:false,reason:"Voice meeting paused; return to the room to resume voice."});
   if (!sessionId || !["ready", "running"].includes(String(resolved.session?.status ?? ""))) {
     return NextResponse.json({ ok: true, meetingId, sessionId: sessionId || null, detached: false, reason: "No active deliberation requires continuation." });
   }

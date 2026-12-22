@@ -1,3 +1,4 @@
+import { allowsTextDeliberation } from "@/lib/meetings/meeting-mode-policy";
 import { voiceOwnsMeetingFloor } from "@/lib/meetings/voice-text-guard";
 import { NextResponse } from "next/server";
 import { resolveOwnerApiOrganizationContext } from "@/lib/auth/api-organization-context";
@@ -25,8 +26,9 @@ export async function POST(request:Request){
 
   const {data:session}=await supabase.from("meeting_agent_sessions").select("id,meeting_id,status").eq("id",sessionId).eq("organization_id",organizationId).maybeSingle();
   if(!session||!["ready","running","completed"].includes(session.status)) return fail("CEO contributions are allowed while the governed meeting remains open.",409);
-  const {data:meeting}=await supabase.from("meetings").select("id,status").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
+  const {data:meeting}=await supabase.from("meetings").select("id,status,meeting_mode").eq("id",session.meeting_id).eq("organization_id",organizationId).maybeSingle();
   if(!meeting||meeting.status!=="running") return fail("This meeting has already been closed by the chair.",409);
+  if(!allowsTextDeliberation(meeting.meeting_mode)) return fail("This is not a text meeting. Use the voice panel to speak.",409);
 
   const {data:last}=await supabase.from("meeting_agent_messages").select("turn_index,round_no").eq("session_id",sessionId).eq("organization_id",organizationId).order("turn_index",{ascending:false}).limit(1).maybeSingle();
   const turnIndex=Number(last?.turn_index??0)+1;

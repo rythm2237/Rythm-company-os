@@ -1,0 +1,17 @@
+{
+  "project": "Rythm-company-os",
+  "scope": "tenant isolation, meetings, voice and operating workflows",
+  "triggers": {
+    "CEAS": "AI architecture, context, audit or release",
+    "LEAS": "iteration, retries or termination",
+    "HEAS": "tools, sandbox or execution gates",
+    "AEAS": "delegation, roles or agent permissions",
+    "MEAS": "persistent state, recall or deletion",
+    "EEAS": "evaluation, regression or release",
+    "AISES": "trust, privacy, inputs or actions",
+    "AIRES": "availability, latency, recovery or release"
+  },
+  "exceptions": "docs/engineering/RYTHM_AI_STANDARDS_INTEGRATION.md",
+  "lock_sha256": "ba3c6dea42b82053ba6a51d1c02824e59bc7be6d04925e80e83f32b16297ce1f",
+  "verifier_sha256": "d3cfa20ca346061ceba1e256585a0217b493937f89b8ba4314535457e684a359"
+}

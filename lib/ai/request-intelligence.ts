@@ -258,6 +258,7 @@ function governedBoardroomIntent(requestType?: string): IntentClass | null {
 
 export function deterministicRequestIntelligence(input: {
   prompt: string;
+  languageSample?: string;
   requestType?: string;
   conversationLanguage?: string | null;
   savedLanguage?: string | null;
@@ -267,9 +268,10 @@ export function deterministicRequestIntelligence(input: {
   agent?: AgentRoutingPolicy;
   tenant?: TenantAiPolicy;
 }): RequestIntelligence {
-  const language = detectRequestLanguages(input.prompt);
+  const sample = input.languageSample?.trim() || input.prompt;
+  const language = detectRequestLanguages(sample);
   const responseLanguage = resolveResponseLanguage({
-    explicitLanguage: explicitLanguageFromPrompt(input.prompt),
+    explicitLanguage: explicitLanguageFromPrompt(sample),
     messageLanguage: language.primary,
     conversationLanguage: input.conversationLanguage,
     savedLanguage: input.savedLanguage ?? input.agent?.savedLanguage,

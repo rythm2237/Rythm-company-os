@@ -11,7 +11,7 @@ type LoginPageProps = {
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const params = await searchParams;
-  const next = params.next ?? "/home";
+  const next = !params.next || params.next === "/" ? "/home" : params.next;
 
   return (
     <main className="auth-shell">
@@ -19,6 +19,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         <div>
           <p className="eyebrow">RYTHM COMPANY OS</p>
           <h1 id="login-title" className="auth-title">Human CEO access</h1>
+          {process.env.VERCEL_ENV === "preview" ? <p>Preview workspace · For meeting tests, use your test email and password. Check that you stay on this preview domain after sign-in.</p> : null}
           <p className="auth-copy">Sign in to an organization you own or belong to.</p>
         </div>
 

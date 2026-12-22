@@ -38,7 +38,10 @@
       "w21-validate-tenant-fks": false,
       "feature/w25-ai-provider-routing": false,
       "audit/ai-standards-reference-1.6.0": false,
-      "fix/ry-aig-01-recent-context": false
+      "fix/ry-aig-01-recent-context": false,
+      "release/voice-internal-pilot": false,
+      "feature/voice-meeting-followup": false,
+      "feature/meeting-conversation-orchestrator": false
     }
   }
 }

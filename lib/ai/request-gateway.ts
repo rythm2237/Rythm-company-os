@@ -66,6 +66,7 @@ function legacyCompatibilityDecision(request: AiGatewayRequest, correlationId: s
   if (!request.legacyFallback) return null;
   const classified = routeLegacyRequest({
     prompt: request.prompt,
+    languageSample: request.languageSample,
     requestId: correlationId,
     requestType: request.feature.startsWith("workspace.") ? "internal.unspecified" : request.feature,
     conversationLanguage: request.conversationLanguage,
@@ -174,6 +175,7 @@ export async function executeAiRequest(request: AiGatewayRequest, dependencies: 
 
   const routeInput = {
     prompt: request.prompt,
+    languageSample: request.languageSample,
     requestId: correlationId,
     requestType: routingFeature,
     conversationLanguage: request.conversationLanguage,
