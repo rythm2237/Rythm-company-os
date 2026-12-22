@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {interpretChairUtterance,resolveParticipant,silenceForUtterance,uncertainTranscription,repeatedClarification} from '../lib/meetings/conversation-intent';
+import {interpretChairUtterance,resolveParticipant,silenceForUtterance,uncertainTranscription,repeatedClarification,repeatsProposal} from '../lib/meetings/conversation-intent';
 import {parseVoiceReply,type VoiceAgent} from '../lib/meetings/voice-turn';
 const roster:VoiceAgent[]=[['e','Elias','Data Analyst'],['n','Noah','Operations Lead'],['m','Mira','Risk Lead']].map(([id,name,role_title])=>({id,name,role_title,display_name:name,agent_code:id.toUpperCase()+'-001',session_role:'advisor',purpose:null,work_style:null}));
 for(const [utterance,expected] of [
@@ -142,4 +142,29 @@ test('server composes only covered claims, never discards unverified spoken cont
   assert.equal(check({...claim,source_document_id:'OTHER'}),null);
   assert.equal(check(claim,claim.claim+' The budget is approved.'),null);
   assert.equal(check({...claim,source_excerpt:'unrelated'}),null);
+});
+
+
+const first = "My suggestion: Let's involve Design for layout oversight, Editors for copy review, and Support to track reader feedback and engagement real time during launch.";
+const restatement = "Include Design for layout management, Editors for copy assessment, and Support for real-time reader feedback and engagement monitoring to ensure content quality.";
+test('skip a paraphrased list from the next speaker', () => assert(repeatsProposal([first], restatement)));
+test('keep a new shared dashboard recommendation', () => assert(!repeatsProposal([first],
+  'Build a shared dashboard for Design, Editors and Support to compare reader feedback across editions.')));
+test('keep dissent and independent answers', () => {
+  assert(!repeatsProposal([first], 'Do not ' + restatement));
+  assert(!repeatsProposal([], restatement));
+  assert(!repeatsProposal(['My suggestion: Review the checklist every 3 days with operations and safety leads'], 'Review the checklist every 5 days with operations and safety leads'));
+});
+test('strip only the proposal prefix and source trailer', () => {
+  assert(repeatsProposal(['پیشنهاد من: بررسی نمونه‌ها\n[Sources: x]'], 'بررسی نمونه‌ها'));
+});
+test('keep changed responsibilities even when the words match', () => {
+  assert(!repeatsProposal(['Design reviews images and Operations reviews reports for the next release'],
+    'Operations reviews images and Design reviews reports for the next release'));
+});
+test('recognize a second paraphrase outside the meeting fixture', () => {
+  assert(repeatsProposal(['My suggestion: Include design leads in weekly accessibility review sessions with product owners.'],
+    'Involve product designers in accessibility reviews.') === false);
+  assert(repeatsProposal(['My suggestion: Include design leads in weekly accessibility review sessions with product owners.'],
+    'Involve design leads in weekly accessibility assessment sessions with product owners.'));
 });

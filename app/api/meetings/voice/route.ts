@@ -1,4 +1,4 @@
-import { interpretChairUtterance, repeatedClarification } from "@/lib/meetings/conversation-intent";
+import { interpretChairUtterance, repeatedClarification, repeatsProposal } from "@/lib/meetings/conversation-intent";
 import { streamVoiceAudio } from "@/lib/meetings/voice-audio-stream";
 import { pcmFrames } from "@/lib/meetings/voice-pcm";
 import { currentVoiceAgenda, selectAutonomousAgent, spokenTurnInstructions } from "@/lib/meetings/voice-agenda";
@@ -40,6 +40,7 @@ type TranscriptRow = {
 };
 
 export async function POST(request: Request) {
+  const requestStarted = performance.now();
   if (request.headers.get("sec-fetch-site") === "cross-site"
     || !request.headers.get("content-type")?.startsWith("application/json")) return fail("Invalid voice request.", 400);
   const auth = await resolveOwnerApiOrganizationContext();
@@ -205,13 +206,14 @@ export async function POST(request: Request) {
     if (body.reply !== true) return json(result);
   } else if (action !== "next") return fail("Unknown voice action.", 400);
 
-  const [{ data: state }, { data: history, error: historyError }] = await Promise.all([
+  const [{ data: state }, { data: history, error: historyError }, progress] = await Promise.all([
     admin.from("meeting_voice_runs").select("floor_id,used_agents,addressed_agent,await_clarification,auto_floor,attempts")
       .eq("session_id", sessionId).eq("organization_id", organizationId).eq("chair_id", user.id)
       .eq("connection_id", connectionId).gt("expires_at", new Date().toISOString()).maybeSingle(),
     supabase.from("meeting_agent_messages").select("id,voice_event_id,message_type,speaker_type,agent_id,content,turn_index,round_no")
       .eq("session_id", sessionId).eq("meeting_id", meeting.id).eq("organization_id", organizationId)
       .not("voice_event_id", "is", null).order("turn_index", { ascending: false }).limit(16),
+    agendaState().catch(() => null),
   ]);
   if (!state || state.floor_id !== eventId || historyError) return fail("Voice context changed.");
   if (state.await_clarification) return turnJson({ continue: false, needsChair: true });
@@ -219,8 +221,7 @@ export async function POST(request: Request) {
   const chair = rows.find((row) => row.voice_event_id === eventId && row.speaker_type === "human_ceo");
   const automatic = state.auto_floor === true;
   if (!chair && !automatic) return fail("The chair's transcript is unavailable.");
-  let progress: Awaited<ReturnType<typeof agendaState>>;
-  try { progress = await agendaState(); } catch { return fail("Agenda checkpoint unavailable.",503); }
+  if (!progress) return fail("Agenda checkpoint unavailable.",503);
   const agenda = agendaItems[Math.min(progress.agendaIndex,agendaItems.length-1)].slice(0,1000);
   const discussionInput = automatic ? agenda : chair!.content.replace(/^\[To [^\]]+\]\s*/, "").replace(uncertainSpeechMarker, "").trim();
   const intent = interpretChairUtterance(discussionInput, agents, !automatic && chair!.content.includes(uncertainSpeechMarker));
@@ -273,7 +274,23 @@ export async function POST(request: Request) {
       return Boolean(data) && !request.signal.aborted;
     };
     if (body.pcm === true) return streamVoiceAudio({turnId,participant:{speaker:agent.display_name??agent.name,speakerCode:agent.agent_code},humanMessage,opening:speech,signal:request.signal,
-      pcm:async function*(text,signal){yield* pcmFrames(await openVoicePcm(text,voiceForAgent(agent),user.id,signal,progress.preference),signal)},
+      pcm: async function* (text, signal) {
+        const synthesisStarted = performance.now();
+        const audio = await openVoicePcm(text, voiceForAgent(agent), user.id, signal, progress.preference);
+        let first = true;
+        for await (const frame of pcmFrames(audio, signal)) {
+          if (first) {
+            first = false;
+            const now = performance.now();
+            console.info("[meeting-voice] first PCM", {
+              turnId, automatic, ...timings,
+              synthesisToFrameMs: Math.round(now - synthesisStarted),
+              requestToFrameMs: Math.round(now - requestStarted),
+            });
+          }
+          yield frame;
+        }
+      },
       synthesize:(text,signal)=>synthesizeVoice(text,voiceForAgent(agent),user.id,signal,progress.preference),
       turnCurrent,continuation:async()=>null,saveContinuation:async()=>false,discard:()=>step("discard",{eventId:turnId})});
     const speechStarted=performance.now();
@@ -336,6 +353,11 @@ export async function POST(request: Request) {
     phase = "text inference";
     const agentPolicy = voiceAgentPolicy(dryRunModel, allowance, agent.id, agent.role_title);
     const suggestionOnly = usesProposalContract(context.mode,intent.kind);
+    const recentProposals = selectedRecipient || !state.used_agents.length ? [] : priorDelivered
+      .filter(row => row.agent_id && state.used_agents.includes(row.agent_id)
+        && (chair ? row.turn_index > chair.turn_index : row.round_no === lastDelivered?.round_no)
+        && /^(?:My suggestion|پیشنهاد من):/.test(row.content))
+      .slice(-2).map(row => row.content);
     let rejectedProposal: string | null = null;
     const normalizeReply = (raw:string) => {
       if (!suggestionOnly) return composeClaimSpeech(raw);
@@ -354,6 +376,9 @@ export async function POST(request: Request) {
       correlationId: (inferenceCorrelationId = randomUUID()),
       systemInstructions: [
         "You are a named meeting participant. Respond only as your assigned role and in the meeting language.",
+        ...(recentProposals.length ? [
+          "Another speaker has answered. Contribute one new role-specific action, trade-off or test. Do not restate their list or paraphrase their advice.",
+        ] : []),
         ...(suggestionOnly ? [
           "Return exactly kind=proposal and speech in JSON, in the meeting language. Aim for under 180 characters. Give a specific suggested action and its potential benefit. No digits, references, company facts or promises. Never claim authority or take action.",
           spokenTurnInstructions(automatic, Boolean(selectedRecipient)),
@@ -430,7 +455,10 @@ export async function POST(request: Request) {
       // Technical failures stay out of speech, transcript and presentation.
       return await recover("Response validation failed. No answer was played. You can ask a new question or resume the agenda.");
     }
-    if (answer.kind === "pass") {
+    // A redundant contribution consumes its existing attempt. Never synthesize
+    // it or start an extra repair loop. The server decides who can speak next.
+    const redundant = answer.kind === "proposal" && repeatsProposal(recentProposals, answer.speech);
+    if (answer.kind === "pass" || redundant) {
       if (state.addressed_agent === agent.id) return await recover("The addressed specialist could not provide a verified answer. Please ask them a narrower question.");
       const discarded = await step("discard", { eventId: turnId, pass: true });
       return discarded.error ? fail(discarded.error) : turnJson({ continue: discarded.continue, needsChair: discarded.needsChair, agendaIndex:discarded.agendaIndex,agendaCount:discarded.agendaCount });

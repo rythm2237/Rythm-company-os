@@ -90,3 +90,30 @@ export function discussionContext(text:string, previous:string, agents:readonly 
 export function usesProposalContract(mode:string,kind:ConversationIntent["kind"]) {
   return mode==="proposal" && !["summary","clarification","correction","command","ambiguous"].includes(kind);
 }
+
+// Compare only delivered proposals. Preserve disagreement and changed quantities.
+export function repeatsProposal(previous: string[], speech: string) {
+  const clean = (s: string) => norm(s.split("\n[Sources:")[0]).replace(/^(?:my suggestion|پیشنهاد من):\s*/, "");
+  const candidate = clean(speech);
+  const tokens = (s: string) => new Set((s
+    .replace(/\breal[- ]time\b/g, "realtime")
+    .replace(/\binclude\b/g, "involve")
+    .replace(/\bassessment\b/g, "review")
+    .match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter(word => word.length > 2 && !/^(?:the|for|and|with|our|that|this|let|should|could|would|suggest|recommend)$/.test(word)));
+  const words = tokens(candidate);
+  const contrast = /\p{N}|n't\b|\b(?:no|not|never|instead|avoid|except|without|rather|but|disagree|stop|against|before|after|reverse|replace)\b/u;
+  return previous.some(raw => {
+    const prior = clean(raw);
+    if (prior === candidate) return true;
+    if (/[^\x00-\x7F]/.test(candidate + prior) || contrast.test(candidate) || contrast.test(prior)) return false;
+    const other = tokens(prior);
+    // A changed sequence can change the assignment or dependency.
+    const overlap = [...words].filter(word => other.has(word));
+    const ordered = (items: string[]) => items.filter(word => word !== "realtime").join(" ");
+    if (ordered(overlap) !== ordered([...other].filter(word => words.has(word)))) return false;
+    const shared = overlap.length;
+    return shared >= 6 && shared >= 0.65 * Math.min(words.size, other.size)
+      && shared >= 0.55 * Math.max(words.size, other.size);
+  });
+}
