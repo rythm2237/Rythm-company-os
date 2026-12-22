@@ -44,6 +44,8 @@ export type LegacyModelFallback = {
 export type AiResponseSchema = { name: string; schema: Record<string, unknown> };
 
 export type AiGatewayRequest = {
+  /** Latest utterance for language detection only. Policy and risk still use the full prompt. */
+  languageSample?: string;
   organizationId: string;
   actor: AiGatewayActor;
   context?: AiGatewayContextReferences;

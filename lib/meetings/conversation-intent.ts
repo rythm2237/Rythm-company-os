@@ -12,6 +12,7 @@ export function resolveParticipant(text:string,agents:readonly VoiceAgent[]): {a
   const matched=agents.filter(a=>names(a).some(n=>{
     const e=esc(n);
     if(new RegExp(`^(?:and|و)\\s+${e}[?.!؟]*$`,'u').test(s)) return true;
+    if(new RegExp(`^(?:and )?(?:how|what) about ${e}(?:[?,.! ]+(?:what's your opinion|your thoughts|what do you think))?[.!?]*$`,'u').test(s)) return true;
     // Vocative first or mid-sentence, direct request, and possessive opinion. A bare mention is not an address.
     if(new RegExp(`^${e}\\s+(?:was|is|has|had|said|mentioned|thinks|believes)\\b`,'u').test(s)) return false;
     return new RegExp(`(?:^|[،,]\\s*|(?:hey|hi|hello|tell me|ask|سوال از|سؤال از|سلام|نظر)\\s+)${e}(?=$|[\\s،,:.!?؟])`,'u').test(s)
@@ -28,6 +29,8 @@ export function resolveParticipant(text:string,agents:readonly VoiceAgent[]): {a
   return {agent:roleMatches.length===1?roleMatches[0]:undefined,ambiguous:roleMatches.length>1};
 }
 const controlPatterns: [ChairCommand,RegExp][] = [
+ ['next_slide', /^(?:(?:ok(?:ay)?|please|let's|can we)[, ]+)*(?:move on to (?:the )?)?next slide(?:,? please)?[.!?]*$|^(?:لطفاً? )?برو به اسلاید بعدی[.!؟]*$/u],
+ ['resume', /^(?:(?:ok(?:ay)?|please)[, ]+)*go on(?:,? please)?[.!?]*$/u],
  ['next_slide', /^(?:(?:and|okay|please|we can|let's|can we)\s+)*(?:go to|move to|show|advance to)\s+(?:the\s+)?next slide(?:\s+to continue)?[.!?\s]*$|^(?:اسلاید بعدی|برو اسلاید بعدی)[.!؟\s]*$/u],
  ['previous_slide', /^(?:please\s+)?(?:go (?:back )?to|show)\s+(?:the\s+)?previous slide[.!?\s]*$/u],
  ['advance', /^(?:(?:and|okay|please|we can|let's|can we)\s+)*(?:move on|go to (?:the )?next (?:agenda item|topic)|advance (?:the )?agenda|skip (?:this )?(?:item|topic)|we have discussed this enough)[.!?\s]*$|^(?:بریم (?:موضوع|بخش) بعدی|برو موضوع بعدی)[.!؟\s]*$/u],
@@ -75,7 +78,7 @@ export function repeatedClarification(previous:string[],candidate:string) {
 export function discussionContext(text:string, previous:string, agents:readonly VoiceAgent[], automatic=false) {
   const clean = norm(text).replace(/[.!?؟]+$/, "");
   const continuation = /^(?:what do you think|your thoughts|how about you|(?:do you(?: guys| all)? have )?any ideas?(?: about (?:it|this|that))?|نظرت چیه)$/.test(clean);
-  const fragment = /^(?:and|و)\s+/.test(clean) && resolveParticipant(text,agents).agent;
+  const fragment = /^(?:(?:and|و)\s+|(?:what|how) about )/.test(clean) && resolveParticipant(text,agents).agent;
   const inherited = !automatic && !/\b(?:you guys|you all)\b/.test(clean) && continuation && /^(?:and|و)\s+/i.test(previous)
     ? resolveParticipant(previous,agents).agent?.id : undefined;
   const factual = (q:string) => /\b(?:how much|how many|actual|confirmed|did we|our revenue|our costs|approved|when did|already|currently|which (?:teams?|departments?) (?:are|is|was|were)|what (?:is|was) our)\b/.test(norm(q));
@@ -116,4 +119,15 @@ export function repeatsProposal(previous: string[], speech: string) {
     return shared >= 6 && shared >= 0.65 * Math.min(words.size, other.size)
       && shared >= 0.55 * Math.max(words.size, other.size);
   });
+}
+
+// A script change is a review signal only, never evidence of another speaker.
+export function dominantScript(text:string) {
+  const latin=(text.match(/\p{Script=Latin}/gu)??[]).length;
+  const arabic=(text.match(/\p{Script=Arabic}/gu)??[]).length;
+  return latin>=6 && latin>arabic*2 ? 'latin' : arabic>=6 && arabic>latin*2 ? 'arabic' : undefined;
+}
+export function reviewBeforeSharing(text:string, previous:ReturnType<typeof dominantScript>) {
+  const current=dominantScript(text);
+  return Boolean(previous && current && current!==previous && text.trim().split(/\s+/).length>=8 && !/[?؟]/.test(text));
 }

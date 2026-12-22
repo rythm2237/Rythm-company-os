@@ -31,6 +31,7 @@ export class RoutingPolicyError extends Error {
 
 export type RouteRequestInput = {
   prompt: string;
+  languageSample?: string;
   requestId?: string;
   requestType?: string;
   conversationLanguage?: string | null;
@@ -228,6 +229,7 @@ export function routeRequestV2(input: RouteRequestInput): RoutingDecision {
   const runtimeEnvironment = input.runtimeEnvironment ?? environment.VERCEL_ENV ?? environment.RYTHM_ENV ?? environment.NODE_ENV ?? "development";
   const intelligence = deterministicRequestIntelligence({
     prompt: input.prompt,
+    languageSample: input.languageSample,
     requestType: input.requestType,
     conversationLanguage: input.conversationLanguage,
     savedLanguage: input.agent?.savedLanguage,

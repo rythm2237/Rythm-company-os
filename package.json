@@ -71,7 +71,7 @@
     "test:w17": "node scripts/validate-w17-privacy-intake.mjs && node scripts/validate-w17-privacy-export.mjs && node scripts/validate-w17-memory-erasure.mjs && node --import tsx scripts/validate-w17-analytics-consent.ts",
     "test:w14": "node --import tsx scripts/validate-w14-automation-recovery.ts && npm run test:admin-automation",
     "test:w25": "node --import tsx --test scripts/validate-w25-provider-routing.ts",
-    "test:voice-conversation": "node --import tsx --test scripts/test-conversation-orchestrator.ts scripts/test-voice-chair-commands.ts scripts/test-voice-runtime-readiness.ts scripts/validate-meeting-voice.ts && node --experimental-strip-types --test scripts/test-voice-pcm.mjs && node --experimental-strip-types scripts/validate-voice-agenda.mjs && node --experimental-strip-types scripts/validate-meeting-mode.mjs && node --experimental-strip-types scripts/validate-voice-budget-policy.mjs"
+    "test:voice-conversation": "node --import tsx --test scripts/test-conversation-orchestrator.ts scripts/test-voice-chair-commands.ts scripts/test-voice-runtime-readiness.ts scripts/validate-meeting-voice.ts scripts/test-voice-dialogue-route.cjs scripts/test-voice-dialogue-client.cjs && node --experimental-strip-types --test scripts/test-voice-pcm.mjs && node --experimental-strip-types scripts/validate-voice-agenda.mjs && node --experimental-strip-types scripts/validate-meeting-mode.mjs && node --experimental-strip-types scripts/validate-voice-budget-policy.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",

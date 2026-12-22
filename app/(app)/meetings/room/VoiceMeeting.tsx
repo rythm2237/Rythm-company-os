@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { takeVoiceEntry } from "./MeetingEntryButton";
 import styles from "./boardroom-immersive.module.css";
 import { createPlayout } from "@/lib/meetings/voice-playout";
-import { silenceForUtterance, uncertainTranscription } from "@/lib/meetings/conversation-intent";
+import { dominantScript, reviewBeforeSharing, silenceForUtterance, uncertainTranscription } from "@/lib/meetings/conversation-intent";
 import { voiceSpeechThreshold } from "@/lib/meetings/voice-agenda";
 
 import {voiceRemaining,voiceHeadroomCents,voiceStartAllowed,voiceStartPossibleAtCeiling,voiceIncreaseOptions,voiceApprovalSufficient,type VoiceBudgetSnapshot} from "@/lib/meetings/voice-budget-policy";
@@ -55,6 +54,8 @@ type Floor = {
   ready: Promise<Result>;
   endedAt?: number;
   finalized?: boolean;
+  typedInput?: boolean;
+  committedAt?: number;
   responding?: boolean;
   automatic?: boolean;
   chunks: TranscriptionChunk[];
@@ -62,10 +63,12 @@ type Floor = {
   startedAt?: number;
   abort: AbortController;
 };
-type TranscriptionChunk = { floor: Floor; id: string; final: boolean; done?: boolean; text?: string; uncertain?: boolean };
+type TranscriptionChunk = { floor: Floor; id: string; final: boolean; done?: boolean; text?: string; uncertain?: boolean; failed?: boolean };
 
 type Run = {
   typedOnly?: boolean;
+  reviewPending?: boolean;
+  script?: ReturnType<typeof dominantScript>;
   id: string;
   sequence: number;
   peer: RTCPeerConnection;
@@ -156,6 +159,9 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const [budgetBlocked, setBudgetBlocked] = useState(false);
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetFeedback, setBudgetFeedback] = useState("");
+  const [review,setReview] = useState<{floor:Floor;text:string;uncertain:boolean}>();
+  const mutedRef = useRef(false);
+  const [muted, setMuted] = useState(false);
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState("Start voice to begin the agenda. You can speak at any time.");
   const [agendaPaused, setAgendaPaused] = useState(false);
@@ -163,7 +169,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const [typed,setTyped]=useState("");
   const [recovery,setRecovery]=useState(false);
   const [liveText, setLiveText] = useState("");
-  const [metrics, setMetrics] = useState<{ response?: number; scheduled?:number; interrupt?: number }>({});
+  const [metrics, setMetrics] = useState<{ response?: number; scheduled?:number; silence?:number; transcription?:number; interrupt?: number }>({});
 
   function applyProgress(result: Result, run?: Run) {
     if (typeof result.agendaIndex !== "number" || typeof result.agendaCount !== "number") return;
@@ -211,6 +217,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     if (!run) return;
     runRef.current = null;
     disposeRun(run, preserveContext);
+    setReview(undefined);
     setCaption(""); setLiveText(""); setAgendaPaused(false); setStatus(message); onSpeaker("");
     try {
       const result = await postVoice(sessionId, run, "stop", {}, true);
@@ -263,14 +270,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
 
   function scheduleAgenda(run: Run, delay=350) {
     window.clearTimeout(run.agendaTimer);
-    if(runRef.current!==run || run.agendaPaused || pendingBudget.current) return;
+    if(runRef.current!==run || run.agendaPaused || run.reviewPending || pendingBudget.current) return;
     if(run.agendaCount>0 && run.agendaIndex>=run.agendaCount) {
       setStatus("Agenda end reached. Speak for follow-up or revisit a topic; stop voice to request a summary.");
       return;
     }
     const previous=run.floor;
     run.agendaTimer=window.setTimeout(()=>{
-      if(runRef.current!==run || run.agendaPaused || run.floor!==previous || previous?.responding || (previous && !previous.finalized)) return;
+      if(runRef.current!==run || run.agendaPaused || run.reviewPending || run.floor!==previous || previous?.responding || (previous && !previous.finalized)) return;
       const eventId=crypto.randomUUID();
       const floor:Floor={eventId,ready:postVoice(sessionId,run,"agenda",{eventId,sequence:++run.sequence}),endedAt:performance.now(),finalized:true,automatic:true,chunks:[],lastCommitAt:performance.now(),abort:new AbortController()};
       run.floor=floor;
@@ -289,11 +296,16 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       applyProgress(ready,run);
       if(floor.automatic && ready.continue===false) { setStatus(run.agendaPaused?"Agenda paused. Speak or resume.":"Agenda end reached. Speak for follow-up or revisit a topic."); return; }
       setLiveText(""); setStatus(floor.automatic ? "Agents are discussing the agenda…" : "Agents are considering your question…"); onSpeaker("");
+      if (floor.committedAt && floor.endedAt) {
+        const silence = Math.round(floor.committedAt - floor.endedAt);
+        const transcription = Math.round(performance.now() - floor.committedAt);
+        setMetrics(prior=>({...prior,silence,transcription,scheduled:undefined}));
+      }
       let measureAt=floor.endedAt;
       let needsChair=false;
       for (let attempt=0;attempt<3&&isCurrent();attempt++){
         const response=await voiceRequest(sessionId,run.id,recorded?"next":"human",{
-          eventId:floor.eventId,pcm:run.audioContext?.state==="running",...(recorded?{}:{reply:true,content,uncertain,recipient:recipientRef.current||undefined}),
+          eventId:floor.eventId,typedInput:Boolean(floor.typedInput),pcm:run.audioContext?.state==="running",...(recorded?{}:{reply:true,content,uncertain,recipient:recipientRef.current||undefined}),
         },false,floor.abort.signal);
         if(response.ok||response.status===402) recorded=true;
         let turn:Result;
@@ -328,6 +340,10 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
           if(turn.humanMessage) onMessage(turn.humanMessage);
           if(turn.command){
             if(turn.command==="next_slide")onSlide(1);if(turn.command==="previous_slide")onSlide(-1);
+            if (turn.command==="end_discussion") {
+              await stop("Discussion stopped. Review the transcript and select Summary before closing the meeting.");
+              return;
+            }
             resumeAgenda=!run.agendaPaused;
             setStatus(run.agendaPaused?"Discussion paused. Speak or resume.":turn.command==="advance"?"Agenda item deferred. Continuing to the next topic.":turn.command==="slow"?"Speaking pace set to slow.":"Chair instruction applied.");
             return;
@@ -370,13 +386,34 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
     }
   }
 
+  async function reviewSpeech(share:boolean) {
+    const run=runRef.current;
+    if (!review || !run || run.floor!==review.floor || review.floor.abort.signal.aborted) return;
+    const {floor,text,uncertain}=review;
+    run.reviewPending=false;
+    setReview(undefined);
+    if (share) {
+      if (!uncertain) run.script=dominantScript(text) ?? run.script;
+      await respond(run,floor,text,uncertain);
+      return;
+    }
+    try {
+      await floor.ready;
+      if (runRef.current!==run || run.floor!==floor) return;
+      await postVoice(sessionId,run,"speech-empty",{eventId:floor.eventId});
+      if (runRef.current===run && run.floor===floor) setStatus("Discarded. Speak again or resume the agenda.");
+    } catch {
+      if (runRef.current===run && run.floor===floor) setStatus("Unable to clear the speaking turn. Restart voice.");
+    }
+  }
+
   function submitTyped(text:string){
     const run=runRef.current; if(!run||!text.trim()||text.length>4000)return;
     window.clearTimeout(run.agendaTimer);run.floor?.abort.abort();run.playback?.cancel();pendingBudget.current=null;
     const eventId=crypto.randomUUID();const now=performance.now();
     const ready=postVoice(sessionId,run,"speech",{eventId,sequence:++run.sequence});
-    const floor:Floor={eventId,ready,endedAt:now,finalized:true,chunks:[],lastCommitAt:now,abort:new AbortController()};
-    run.floor=floor;setTyped("");setRecovery(false);void respond(run,floor,text.trim(),false);
+    const floor:Floor={eventId,ready,endedAt:now,typedInput:true,finalized:true,chunks:[],lastCommitAt:now,abort:new AbortController()};
+    run.reviewPending=false;setReview(undefined);run.floor=floor;setTyped("");setRecovery(false);void respond(run,floor,text.trim(),false);
   }
   async function start(preparedContext?: AudioContext, typedOnly = false) {
     if (typedOnly && !typedPilot) return;
@@ -420,6 +457,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       if (runRef.current !== run) { microphone.getTracks().forEach((track) => track.stop()); return; }
       run.microphone = microphone;
       for (const track of microphone.getAudioTracks()) {
+        if (!typedOnly) track.enabled = !mutedRef.current;
         run.peer.addTrack(track, microphone);
         track.onended = () => { if (runRef.current === run) void stop("Microphone disconnected. Start voice to reconnect."); };
       }
@@ -441,7 +479,19 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         if (floor.finalized || !floor.chunks.at(-1)?.final || !floor.chunks.every((chunk) => chunk.done)) return;
         floor.finalized = true;
         const transcript = floor.chunks.map((chunk) => chunk.text).filter(Boolean).join(" ").trim();
-        if (transcript) void respond(run, floor, transcript, floor.chunks.filter(c=>c.uncertain).length>floor.chunks.length/2);
+        if (runRef.current!==run || run.floor!==floor || floor.abort.signal.aborted) return;
+        const uncertain = floor.chunks.some(c=>c.failed || (c.text && c.uncertain));
+        if (transcript && reviewBeforeSharing(transcript,run.script)) {
+          setLiveText(""); onSpeaker("");
+          run.reviewPending=true;
+          setReview({floor,text:transcript,uncertain});
+          setStatus("The language changed. Share this transcript with the meeting?");
+          return;
+        }
+        if (transcript) {
+          if (!uncertain) run.script = dominantScript(transcript) ?? run.script;
+          void respond(run, floor, transcript, uncertain);
+        }
         else {
           setLiveText(""); setRecovery(true);setStatus("No speech was transcribed. Speak again or type the question."); onSpeaker("");
           void postVoice(sessionId,run,"speech-empty",{eventId:floor.eventId}).then(result=>{
@@ -452,6 +502,14 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
 
       if (!typedOnly) run.silenceTimer = window.setInterval(() => {
         if (runRef.current !== run || audioContext.state !== "running" || channel.readyState !== "open") return;
+        if (run.reviewPending) {
+          if (performance.now()-run.lastBufferClear>=900 && run.committing.length===0 && run.transcripts.size===0) {
+            channel.send(JSON.stringify({type:"input_audio_buffer.clear"}));
+            run.lastBufferClear=performance.now();
+          }
+          loudSamples=0;
+          return;
+        }
         analyser.getFloatTimeDomainData(waveform);
         const level = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
         const now = performance.now();
@@ -470,6 +528,8 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
           pendingBudget.current = null;
           const eventId = crypto.randomUUID();
           const ready = postVoice(sessionId, run, "speech", { eventId, sequence: ++run.sequence });
+          run.reviewPending=false;
+          setReview(undefined);
           run.floor = { eventId, ready, chunks: [], lastCommitAt: now, startedAt:now, abort: new AbortController() };
           void ready.then((result) => {
             if (result.message && runRef.current === run) onMessage(result.message);
@@ -481,6 +541,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
           const silence = now - run.lastLoudAt;
           if (silence >= silenceForUtterance(floor.chunks.map(c=>c.text??"").join(" "),now-(floor.startedAt??now))) {
             floor.endedAt = run.lastLoudAt;
+            floor.committedAt = now;
             commit(floor, true, now);
           } else if ((silence >= 300 && now - floor.lastCommitAt >= 8_000) || now - floor.lastCommitAt >= 18_000) {
             commit(floor, false, now);
@@ -528,7 +589,9 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
             run.transcripts.delete(event.item_id);
             chunk.done = true;
             chunk.text = String(event.transcript ?? "").trim();
-            chunk.uncertain = uncertainTranscription(chunk.text,event.type.endsWith(".failed"),event.logprobs);
+            const failed = String(event.type).endsWith(".failed");
+            chunk.failed = failed;
+            chunk.uncertain = uncertainTranscription(chunk.text,failed,event.logprobs);
             finishFloor(floor);
           }
         } catch { void stop("Invalid Realtime event. Start voice to reconnect."); }
@@ -553,14 +616,13 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         }
         const renew = async () => {
           if (runRef.current !== run) return;
+          if (run.reviewPending) { await stop("Voice connection expired while reviewing the transcript. No transcript was shared. Start voice to continue."); return; }
           if (run.playback || run.floor?.responding || (run.floor && run.floor.endedAt === undefined)) {
             run.timer = window.setTimeout(() => void renew(), 900);
             return;
           }
           if (run.agendaPaused || (run.agendaCount>0 && run.agendaIndex>=run.agendaCount)) { await stop("Agenda paused or complete. Start voice for another discussion."); return; }
-          const context = run.audioContext;
-          await stop("Renewing the voice connection…", Boolean(context));
-          void start(context);
+          await stop("Voice connection time limit reached. Select Start voice to reconnect using the remaining approved budget.");
         };
         run.timer = window.setTimeout(() => void renew(), connectionMs);
       }
@@ -599,7 +661,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
   const budgetLow=remaining<=Math.max(0.18,(budget?.cap??0)*0.2);
   const amountOptions=budget?voiceIncreaseOptions(budget,active):[];
   return <section aria-label="Voice meeting">
-    {budget && (budgetLow || budgetBlocked || startBlocked) ? createPortal(<aside className={styles.voiceBudgetWarning} aria-label="Voice AI budget">
+    {budget && (budgetLow || budgetBlocked || startBlocked) ? <aside className={styles.voiceBudgetWarning} aria-label="Voice AI budget">
       <strong>{budgetBlocked || startBlocked ? "Voice budget needs approval" : "Voice budget is low"}</strong>
       <p>{formatUsd.format(remaining)} remaining of {formatUsd.format(budget.cap)} · workspace limit {formatUsd.format(budget.ceiling)}</p>
       {startBlocked ? <p>{formatUsd.format(budget.requiredStart)} reserved budget required for the planned remaining agenda. No connection is opened until funded.</p> : null}
@@ -607,7 +669,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       {amountOptions.map(amountCents=><button key={amountCents} className="secondary-button" type="button" disabled={budgetSaving || starting}
         onClick={()=>void approveBudget(amountCents)}>Approve +{formatUsd.format(amountCents/100)}{amountCents===voiceHeadroomCents(budget)?" (maximum)":""}</button>)}
       <p role="status">{budgetFeedback || (!amountOptions.length ? "No further budget can be approved under the workspace limit." : "")}</p>
-    </aside>, document.body) : null}
+    </aside> : null}
 
     <audio ref={audioRef} preload="none" />
     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
@@ -622,12 +684,27 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         {participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.name}</option>)}
       </select></label> : null}
       {active ? <button type="button" className="secondary-button" onClick={()=>submitTyped(agendaPaused?"Resume the meeting":"Pause the meeting")}>{agendaPaused ? "Resume agenda" : "Pause agenda"}</button> : null}
+      {active && !runRef.current?.typedOnly ? <button className="secondary-button" type="button" aria-pressed={muted}
+        onClick={()=>{
+          const run=runRef.current;
+          if (!run || run.typedOnly) return;
+          const next=!mutedRef.current;
+          mutedRef.current=next;
+          for (const track of run.microphone?.getAudioTracks() ?? []) track.enabled=!next;
+          setMuted(next);
+        }}>{muted ? "Unmute microphone" : "Mute microphone"}</button> : null}
       <small>Agent voices are AI-generated.</small>
     </div>
     <div role="status">{status.length > 85 ? <details><summary>{status.slice(0,65)}…</summary>{status}</details> : status}</div>
+    {active && review ? <div role="group" aria-label="Review transcript">
+      <p dir="auto">{review.text}</p>
+      <button type="button" className="secondary-button" onClick={()=>void reviewSpeech(true)}>Share with meeting</button>
+      <button type="button" className="secondary-button" onClick={()=>void reviewSpeech(false)}>Discard</button>
+    </div> : null}
     {active ? <form onSubmit={event=>{event.preventDefault();submitTyped(typed);}}><label>{recovery?"Type a question, evidence, or chair instruction":"Type a question or chair instruction"}<input value={typed} onChange={event=>setTyped(event.target.value)} maxLength={4000}/></label><button type="submit" disabled={!typed.trim()}>Send</button></form>:null}
     {liveText || caption ? <details><summary>Live transcript</summary>{liveText || caption}</details> : null}
     {metrics.response != null || metrics.scheduled != null || metrics.interrupt != null ? <small>
+      {metrics.silence != null && metrics.transcription != null ? `End detection: ${metrics.silence} ms · transcript and floor ready: ${metrics.transcription} ms. ` : ""}
       {metrics.scheduled != null ? `First PCM queued: ${metrics.scheduled} ms. ` : ""}
       {metrics.response != null ? `Previous turn to browser playback: ${metrics.response} ms. ` : ""}
       {metrics.interrupt != null ? `Speech detection event to playback stop: ${metrics.interrupt} ms.` : ""}

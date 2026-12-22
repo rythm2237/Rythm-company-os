@@ -28,11 +28,17 @@ export function assessVoiceAnswer(raw: string, documents: MeetingSourceDocument[
 }
 
 /** At most one repair; the caller checks the durable turn and cancellation before egress. */
-export async function resolveVoiceAnswer(initial: string, documents: MeetingSourceDocument[], repair: (feedback: string) => Promise<string>, mustRespond = false) {
-  const first = assessVoiceAnswer(initial, documents, mustRespond);
+export async function resolveVoiceAnswer(initial: string, documents: MeetingSourceDocument[], repair: (feedback: string) => Promise<string>, mustRespond = false,
+  check?: (answer: VoiceAnswer) => string | null) {
+  function assess(raw:string) {
+    const result = assessVoiceAnswer(raw, documents, mustRespond);
+    const issue = result.answer && check?.(result.answer);
+    return issue ? {answer:null, reasons:[issue]} : result;
+  }
+  const first = assess(initial);
   if (first.answer) return { answer: first.answer, rejected: [] as string[][] };
   const repaired = await repair(`The previous answer was rejected (${first.reasons.join(", ")}). Do not repeat unsupported claims. ${mustRespond ? "A substantive reply is required; do not pass." : ""} If the task is a discussion opener, general recommendation or opinion, give a concrete non-factual proposal now (kind=proposal, empty references and evidence_claims). If the chair asks for a factual answer, only use authorized source excerpts: leave speech empty for server composition or use exactly the claim strings joined with one space. If the fact cannot be supported, offer a useful next step as a proposal without asserting it. Do not ask the chair to rephrase clear speech just because validation failed.`);
-  const second = assessVoiceAnswer(repaired, documents, mustRespond);
+  const second = assess(repaired);
   return { answer: second.answer, rejected: [first.reasons, ...(second.answer ? [] : [second.reasons])] };
 }
 

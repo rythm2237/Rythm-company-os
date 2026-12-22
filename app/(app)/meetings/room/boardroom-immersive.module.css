@@ -304,9 +304,8 @@
 .voicePilot [role=status]{flex:1 1 180px}
 .voicePilot section>small{flex-basis:100%}
 @media(max-width:600px){.voicePilot{padding:8px}.voicePilot section>div:first-child{gap:6px!important}.voicePilot section>div small{font-size:11px}}
-.voiceBudgetWarning{position:fixed;z-index:155;right:16px;bottom:120px;width:min(330px,calc(100vw - 32px));padding:14px;border:2px solid #ffc680;border-radius:12px;background:#172337;color:#fff4e0;box-shadow:0 6px 24px #0007;animation:voiceBudgetOutline 3s ease-in-out infinite}
+.voiceBudgetWarning{flex:1 0 100%;box-sizing:border-box;max-width:100%;padding:14px;border:2px solid #ffc680;border-radius:12px;background:#172337;color:#fff4e0;box-shadow:0 6px 24px #0007;animation:voiceBudgetOutline 3s ease-in-out infinite}
 .voiceBudgetWarning p{margin:6px 0}
 .voiceBudgetWarning button{margin:4px 6px 4px 0}
 @keyframes voiceBudgetOutline{50%{border-color:#a5682a}}
-@media(max-width:900px){.voiceBudgetWarning{bottom:88px}}
 @media(prefers-reduced-motion:reduce){.voiceBudgetWarning{animation:none}}

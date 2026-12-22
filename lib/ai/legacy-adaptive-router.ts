@@ -100,9 +100,10 @@ function inferComplexity(text: string, operation: OperationType, tools: string[]
   return "low";
 }
 
-function legacyIntelligence(input: { prompt: string; conversationLanguage?: string | null; agent?: AgentRoutingPolicy }): RequestIntelligence {
-  const language = detectMessageLanguage(input.prompt);
-  const responseLanguage = normalizeLanguage(explicitLanguageFromPrompt(input.prompt)) ?? normalizeLanguage(input.conversationLanguage) ?? normalizeLanguage(language) ?? normalizeLanguage(input.agent?.savedLanguage) ?? "en";
+function legacyIntelligence(input: { prompt: string; languageSample?: string; conversationLanguage?: string | null; agent?: AgentRoutingPolicy }): RequestIntelligence {
+  const sample = input.languageSample?.trim() || input.prompt;
+  const language = detectMessageLanguage(sample);
+  const responseLanguage = normalizeLanguage(explicitLanguageFromPrompt(sample)) ?? normalizeLanguage(input.conversationLanguage) ?? normalizeLanguage(language) ?? normalizeLanguage(input.agent?.savedLanguage) ?? "en";
   const operation = inferOperation(input.prompt);
   const requiredTools = inferTools(input.prompt, input.agent?.allowedTools);
   const complexity = inferComplexity(input.prompt, operation, requiredTools);
@@ -181,7 +182,7 @@ function decision(input: { intelligence: RequestIntelligence; requestId: string;
 }
 
 /** Existing Production behavior retained until each caller passes Phase 1D. */
-export function routeLegacyRequest(input: { prompt: string; requestId?: string; requestType?: string; conversationLanguage?: string | null; attachments?: Array<{ mimeType: string }>; contextCharacterCount?: number | null; agent?: AgentRoutingPolicy; tenant?: TenantAiPolicy; escalationIndex?: number; forcedTier?: ModelTier }): RoutingDecision {
+export function routeLegacyRequest(input: { prompt: string; languageSample?: string; requestId?: string; requestType?: string; conversationLanguage?: string | null; attachments?: Array<{ mimeType: string }>; contextCharacterCount?: number | null; agent?: AgentRoutingPolicy; tenant?: TenantAiPolicy; escalationIndex?: number; forcedTier?: ModelTier }): RoutingDecision {
   const intelligence = legacyIntelligence(input);
   const policy = mergePolicy(input.agent, input.tenant);
   const requestId = input.requestId ?? randomUUID();
