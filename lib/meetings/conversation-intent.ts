@@ -11,6 +11,7 @@ export function resolveParticipant(text:string,agents:readonly VoiceAgent[]): {a
   const s=norm(text);
   const matched=agents.filter(a=>names(a).some(n=>{
     const e=esc(n);
+    if(new RegExp(`^(?:and|و)\\s+${e}[?.!؟]*$`,'u').test(s)) return true;
     // Vocative first or mid-sentence, direct request, and possessive opinion. A bare mention is not an address.
     if(new RegExp(`^${e}\\s+(?:was|is|has|had|said|mentioned|thinks|believes)\\b`,'u').test(s)) return false;
     return new RegExp(`(?:^|[،,]\\s*|(?:hey|hi|hello|tell me|ask|سوال از|سؤال از|سلام|نظر)\\s+)${e}(?=$|[\\s،,:.!?؟])`,'u').test(s)
@@ -68,4 +69,17 @@ export function uncertainTranscription(text:string,failed:boolean,logprobs:unkno
 export function repeatedClarification(previous:string[],candidate:string) {
   const clean=(s:string)=>norm(s).replace(/[^\p{L}\p{N} ]/gu,'').replace(/\s+/g,' ');
   return previous.some(p=>clean(p.split('\n[Sources:')[0])===clean(candidate));
+}
+
+// Resolve only a short continuation of the adjacent chair turn in this agenda.
+export function discussionContext(text:string, previous:string, agents:readonly VoiceAgent[], automatic=false) {
+  const clean = norm(text).replace(/[.!?؟]+$/, "");
+  const continuation = /^(?:what do you think|your thoughts|how about you|نظرت چیه)$/.test(clean);
+  const fragment = /^(?:and|و)\s+/.test(clean) && resolveParticipant(text,agents).agent;
+  const inherited = !automatic && continuation && /^(?:and|و)\s+/i.test(previous)
+    ? resolveParticipant(previous,agents).agent?.id : undefined;
+  const mode = /\b(?:how much|how many|actual|confirmed|did we|our revenue|our costs|approved|when did)\b/.test(clean) ? "evidence"
+    : automatic || continuation || fragment || /\b(?:idea|opinion|suggest|recommend|should we|brainstorm|proposal|think)\b|پیشنهاد|نظر/.test(clean) ? "proposal"
+    : /^(hi|hello|سلام)$/.test(clean) ? "greeting" : "discussion";
+  return {mode, inherited, continuation:Boolean(fragment || continuation)};
 }

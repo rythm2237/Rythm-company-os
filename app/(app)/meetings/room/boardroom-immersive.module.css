@@ -291,12 +291,19 @@
 .liveRailOpen{visibility:visible;opacity:1;pointer-events:auto}
 .panelCard li b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 
-.voicePilot{position:absolute;z-index:2;bottom:104px;left:50%;transform:translateX(-50%);width:min(420px,calc(100% - 24px));max-height:38vh;overflow:auto;padding:12px;background:#172337;border:1px solid #52627b;border-radius:12px;color:#f4f7fb;box-shadow:0 6px 24px #0006}
-.voicePilot p{margin:8px 0 0;overflow-wrap:anywhere}
-.voicePilot p:empty{display:none}
-.voicePilot select{max-width:180px}
-@media(max-width:900px){.voicePilot{bottom:76px}}
-
+/* Keep a separate row even when the participant rail is hidden. */
+.immersiveBoardroom:has(> .voicePilot){display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(360px,1fr) auto;overflow-y:auto}
+.voicePilot{grid-row:2;padding:8px 16px;background:#172337;border-top:1px solid #52627b;color:#f4f7fb;overflow-wrap:anywhere;font-size:13px}
+.voicePilot section,.voicePilot form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.voicePilot form{flex:1 1 310px}
+.voicePilot label{flex:1 1 150px;min-width:0}
+.voicePilot input{width:100%;min-height:36px}
+.voicePilot select{max-width:100%;min-height:36px}
+.voicePilot summary{cursor:pointer}
+.voicePilot button{min-height:40px}
+.voicePilot [role=status]{flex:1 1 180px}
+.voicePilot section>small{flex-basis:100%}
+@media(max-width:600px){.voicePilot{padding:8px}.voicePilot section>div:first-child{gap:6px!important}.voicePilot section>div small{font-size:11px}}
 .voiceBudgetWarning{position:fixed;z-index:155;right:16px;bottom:120px;width:min(330px,calc(100vw - 32px));padding:14px;border:2px solid #ffc680;border-radius:12px;background:#172337;color:#fff4e0;box-shadow:0 6px 24px #0007;animation:voiceBudgetOutline 3s ease-in-out infinite}
 .voiceBudgetWarning p{margin:6px 0}
 .voiceBudgetWarning button{margin:4px 6px 4px 0}

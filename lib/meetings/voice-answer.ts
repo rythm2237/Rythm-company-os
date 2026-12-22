@@ -12,7 +12,16 @@ export function assessVoiceAnswer(raw: string, documents: MeetingSourceDocument[
   catch { return { answer: null, reasons: ["invalid_schema_or_reference"] }; }
   if (mustRespond && answer.kind === "pass") return { answer: null, reasons: ["required_reply_missing"] };
   if (answer.kind !== "response") return { answer, reasons: [] };
-  const review = reviewSpokenEvidence(answer.speech, answer.claims, documents);
+  const [facts, suggestion, ...extra] = answer.speech.split(" || ");
+  if (suggestion !== undefined) {
+    if (extra.length || !/^I (suggest|recommend|propose) [^.!?;:]+[.]?$/i.test(suggestion.trim()) ||
+        /\b(?:is|are|has|have|was|were|had|will|did|that|because|since|our|already|confirmed|approved)\b/i.test(suggestion)) return {answer:null,reasons:["invalid_mixed_segments"]};
+    try {
+      parseVoiceReply(JSON.stringify({kind:"proposal",speech:suggestion,references:[],evidence_claims:[]}),new Set());
+    } catch { return {answer:null,reasons:["invalid_proposal_segment"]}; }
+    answer = {...answer,speech:facts+" My suggestion: "+suggestion};
+  }
+  const review = reviewSpokenEvidence(facts, answer.claims, documents);
   if (!review.human_review_required) return { answer, reasons: [] };
   const reasons = review.claims.filter(claim => !claim.supported_by_source_excerpt).map(claim => claim.reason);
   return { answer: null, reasons: reasons.length ? [...new Set(reasons)] : ["speech_claim_mismatch_or_missing_claims"] };

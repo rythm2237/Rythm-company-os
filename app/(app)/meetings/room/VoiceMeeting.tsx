@@ -308,7 +308,11 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
                 if(!queue) { queue=createPlayout(run.audioContext);run.playback=queue;onSpeaker(frame.speakerCode??"");setStatus((frame.speaker??"Agent")+" is speaking");setCaption(frame.content??"");if(measureAt!==undefined){const delay=Math.round(performance.now()-measureAt);setMetrics(prior=>({...prior,scheduled:delay}));} }
                 queue.push(frame.pcm);hadAudio=true;
               } else if(frame.pcmEnd) {
-                if(!queue||!await queue.drain()||!isCurrent()) return;
+                if(!queue) throw new Error("Missing audio frames.");
+                const drained = await queue.drain();
+                if(!isCurrent()) return;
+                if(!drained) throw new Error("Audio playback interrupted. Ask again or resume.");
+                onSpeaker("");
                 if(run.playback===queue)run.playback=undefined;queue=undefined;ended=true;
               } else if(frame.turnId) { if(!ended||!hadAudio||turnId)throw new Error("Incomplete audio");turnId=frame.turnId; }
             }
@@ -326,7 +330,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
             setStatus(run.agendaPaused?"Discussion paused. Speak or resume.":turn.command==="advance"?"Agenda item deferred. Continuing to the next topic.":turn.command==="slow"?"Speaking pace set to slow.":"Chair instruction applied.");
             return;
           }
-          if(turn.recovery){setRecovery(true);setStatus(turn.recovery);return;}
+          if(turn.recovery){onSpeaker("");setCaption("");setRecovery(true);setStatus(turn.recovery);return;}
           needsChair=Boolean(turn.needsChair);
           if(!turn.turnId) { if(turn.continue&&!needsChair) continue; break; }
           if(!turn.audio) throw new Error("No agent audio was available. Speak again to retry.");
@@ -602,9 +606,9 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       {active ? <button type="button" className="secondary-button" onClick={()=>submitTyped(agendaPaused?"Resume the meeting":"Pause the meeting")}>{agendaPaused ? "Resume agenda" : "Pause agenda"}</button> : null}
       <small>Agent voices are AI-generated.</small>
     </div>
-    <p role="status">{status}</p>
+    <div role="status">{status.length > 85 ? <details><summary>{status.slice(0,65)}…</summary>{status}</details> : status}</div>
     {active ? <form onSubmit={event=>{event.preventDefault();submitTyped(typed);}}><label>{recovery?"Type a question, evidence, or chair instruction":"Type a question or chair instruction"}<input value={typed} onChange={event=>setTyped(event.target.value)} maxLength={4000}/></label><button type="submit" disabled={!typed.trim()}>Send</button></form>:null}
-    {liveText || caption ? <p>{liveText || caption}</p> : null}
+    {liveText || caption ? <details><summary>Live transcript</summary>{liveText || caption}</details> : null}
     {metrics.response != null || metrics.scheduled != null || metrics.interrupt != null ? <small>
       {metrics.scheduled != null ? `First PCM queued: ${metrics.scheduled} ms. ` : ""}
       {metrics.response != null ? `Previous turn to browser playback: ${metrics.response} ms. ` : ""}

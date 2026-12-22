@@ -64,3 +64,22 @@ test('double rejection remains bounded, never speaks rejected facts; fallback is
 test('repair is not allowed after a stale or cancelled turn; failure is propagated',async()=>{
   await assert.rejects(resolveVoiceAnswer('bad json',[],async()=>{throw new Error('Voice turn expired or changed.');}),/expired or changed/);
 });
+
+import {discussionContext} from '../lib/meetings/conversation-intent';
+test('address fragment carries an opinion request without persisting an unrelated recipient',()=>{
+  const question="Mira, what is your opinion?";
+  assert.equal(interpretChairUtterance(question,roster,false).recipientId,'m');
+  assert.equal(discussionContext(question,'',roster).mode,'proposal');
+  assert.equal(interpretChairUtterance('And Elias?',roster,false).recipientId,'e');
+  assert.equal(discussionContext('What do you think?','And Elias?',roster).inherited,'e');
+  assert.equal(discussionContext('What did we approve?','And Elias?',roster).inherited,undefined);
+  assert.equal(discussionContext('What did we approve?','And Elias?',roster).mode,'evidence');
+  assert.equal(resolveParticipant('And Elias said yes.',roster).agent,undefined);
+});
+test('mixed speech independently verifies facts and checks suggestion',()=>{
+  const claim={claim:'The rollout date is March 18.',source_document_id:'D1',source_excerpt:'The rollout date is March 18.'};
+  const check=(speech:string)=>assessVoiceAnswer(asReply('response',speech,['D1'],[claim]),[{id:'D1',summary:claim.claim}]).answer;
+  assert.ok(check(claim.claim+' || I suggest a rehearsal.'));
+  assert.equal(check('The rollout date is March 19. || I suggest a rehearsal.'),null);
+  assert.equal(check(claim.claim+' || We have 400 pallets.'),null);
+});

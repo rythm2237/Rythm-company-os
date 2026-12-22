@@ -87,6 +87,7 @@ export default function DeliberationConsole({
   const [meetingState, setMeetingState] = useState(meetingStatus);
   const [status, setStatus] = useState(initialStatus);
   const [messages, setMessages] = useState(initialMessages);
+  const voiceSelected = meetingMode === "voice";
   const [voiceActive, setVoiceActive] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState(initialError ?? "");
@@ -159,15 +160,17 @@ export default function DeliberationConsole({
     return () => window.clearInterval(timer);
   }, [meetingState, router, voiceActive]);
   useEffect(() => {
+    const recorded = Date.parse(meetingStartedAt ?? "");
+    const start = Number.isFinite(recorded) ? recorded : voiceSelected && meetingState === "running" ? Date.now() : NaN;
     const update = () => {
-      if (!meetingStartedAt) { setElapsed(0); return; }
-      setElapsed(Math.max(0, Math.floor((Date.now() - new Date(meetingStartedAt).getTime()) / 1000)));
+      if (!Number.isFinite(start)) { setElapsed(0); return; }
+      setElapsed(Math.max(0, Math.floor((Date.now() - start) / 1000)));
     };
     update();
     if (meetingState !== "running") return;
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [meetingStartedAt, meetingState]);
+  }, [meetingStartedAt, meetingState, voiceSelected]);
   useEffect(() => {
     if (status !== "completed" || meetingState !== "completed") return;
     let cancelled = false;
@@ -191,7 +194,6 @@ export default function DeliberationConsole({
   }, [sessionId, status, meetingState]);
 
   const agentTurns = useMemo(() => messages.filter((m) => m.speakerCode !== "CEO" && m.speakerCode !== "SYSTEM" && ["position", "challenge", "synthesis", "chair_follow_up"].includes(m.messageType)).length, [messages]);
-  const voiceSelected = meetingMode === "voice";
   const canRun = canRunTextDeliberation(meetingMode, meetingState, status, voiceActive);
   const awaitingChairClose = meetingState === "running" && status === "completed";
   const expectedSpeaker = () => {
@@ -289,7 +291,7 @@ export default function DeliberationConsole({
   const recentPositions = [...displayMessages].filter((m) => m.messageType === "position").slice(-3);
   const voiceAgendaItems=meetingAgenda.length?meetingAgenda:[decisionQuestion];
   const voiceAgendaComplete=voiceAgenda.index>=voiceAgenda.count;
-  const currentVoiceMessages=displayMessages.filter(m=>m.messageType==="voice_turn"&&m.roundNo===Math.min(voiceAgenda.index+1,voiceAgenda.count)).slice(-2);
+  const currentVoiceMessages=displayMessages.filter(m=>m.messageType==="voice_turn"&&!/^(I couldn't verify an answer|نتوانستم پاسخ را|Ich konnte die Antwort|A rendelkezésre álló bizonyítékok)/i.test(m.content)&&m.roundNo===Math.min(voiceAgenda.index+1,voiceAgenda.count)).slice(-2);
   const slideDeck = useMemo(() => [
     { eyebrow: "MEETING OBJECTIVE", title: decisionQuestion, bullets: meetingAgenda.length ? meetingAgenda : ["Clarify the decision to be made.", "Surface strategic and operational constraints.", "Challenge assumptions before recommendation."], footer: "Human CEO retains final authority." },
     { eyebrow: `ROUND ${currentRound} · POSITIONS`, title: "Current executive positions", bullets: recentPositions.length ? recentPositions.map((m) => `${m.speakerName}: ${m.content}`) : ["Positions will appear as Agents complete governed turns."], footer: "Only authorized meeting participants are represented in this room." },
