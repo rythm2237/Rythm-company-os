@@ -74,13 +74,14 @@ type EvidenceClaim = { claim: string; source_document_id: string; source_excerpt
 type VoiceReply = { kind: "pass" | "clarify" | "response" | "proposal"; speech: string; references: string[]; claims: EvidenceClaim[] };
 
 export function voiceReplySchema(allowed: string[]) {
-  const reference = { type: "string", enum: allowed };
+  // An empty enum is invalid JSON Schema. Server-side parsing still denies every reference when no source exists.
+  const reference = allowed.length ? { type: "string", enum: allowed } : { type: "string" };
   return {
     name: "boardroom_voice_turn",
     schema: {
       type: "object", additionalProperties: false,
       properties: {
-        kind: { type: "string", enum: ["response", "clarify", "pass", "proposal"] },
+        kind: { type: "string", enum: [...(allowed.length ? ["response"] : []), "clarify", "pass", "proposal"] },
         speech: { type: "string" },
         references: { type: "array", items: reference },
         evidence_claims: {

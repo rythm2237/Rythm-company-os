@@ -15,3 +15,52 @@ test('slow speaker threshold exceeds incident 420ms and unfinished pause is long
 test('one low confidence token does not invalidate complete sentence',()=>{assert.equal(uncertainTranscription('How can we collect those data?',false,[{logprob:-2},{logprob:-0.1},{logprob:-0.2},{logprob:-0.3}]),false);assert.equal(uncertainTranscription('garbled',false,[{logprob:-3},{logprob:-4}]),true);});
 test('same clarification recognized despite punctuation',()=>assert(repeatedClarification(['Which detail should I check?'],'Which detail should I check.')));
 test('non-factual proposal allowed; unreferenced factual response denied',()=>{const answer={speech:'Start by defining a baseline.',references:[],evidence_claims:[]};assert.equal(parseVoiceReply(JSON.stringify({...answer,kind:'proposal'}),new Set()).kind,'proposal');assert.throws(()=>parseVoiceReply(JSON.stringify({...answer,kind:'response'}),new Set()));assert.throws(()=>parseVoiceReply(JSON.stringify({...answer,kind:'proposal',speech:'We have 400 pallets.'}),new Set()));});
+
+import {assessVoiceAnswer,resolveVoiceAnswer,requestsVoiceIntroduction,voiceIntroduction,voiceEvidenceLimitation,voiceProposalInstruction} from '../lib/meetings/voice-answer';
+import {voiceReplySchema} from '../lib/meetings/voice-turn';
+const asReply = (kind:string,speech:string,references:string[]=[],evidence_claims:unknown[]=[])=>JSON.stringify({kind,speech,references,evidence_claims});
+test('regression: first autonomous agenda is context, not a permissible evidence source',async()=>{
+  const invalid=asReply('response','We have validated the data.',['A1'],[{claim:'We have validated the data.',source_document_id:'A1',source_excerpt:'Review how to collect and validate the synthetic project data'}]);
+  const schema=voiceReplySchema([]).schema.properties;
+  assert.ok(!('enum' in schema.references.items));assert.ok(!schema.kind.enum.includes('response'));
+  assert.match(voiceProposalInstruction,/not evidence/);
+  let repairs=0;
+  const result=await resolveVoiceAnswer(invalid,[],async feedback=>{repairs++;assert.match(feedback,/kind=proposal/);return asReply('proposal','I suggest defining a sample and checking the missing fields before collecting more data.');},true);
+  assert.equal(repairs,1);assert.equal(result.answer?.kind,'proposal');assert.equal(result.rejected.length,1);
+});
+test('regression: a prose prefix or unverifiable suffix remains forbidden; repaired concise suggestion is eligible',async()=>{
+  const docs=[{id:'D1',summary:'The rollout date is March 18.'}];
+  const claim={claim:'The rollout date is March 18.',source_document_id:'D1',source_excerpt:'The rollout date is March 18.'};
+  assert.equal(assessVoiceAnswer(asReply('response',claim.claim,['D1'],[claim]),docs).answer?.kind,'response');
+  const invalid=asReply('response','Yes. The rollout date is March 18. Everything is approved.',['D1'],[claim]);
+  assert.deepEqual(assessVoiceAnswer(invalid,docs).reasons,['speech_claim_mismatch_or_missing_claims']);
+  const result=await resolveVoiceAnswer(invalid,docs,async feedback=>{assert.match(feedback,/exactly the claim strings/);return asReply('proposal','I suggest confirming the rollout details against the source before deciding.');});
+  assert.equal(result.answer?.kind,'proposal');
+  assert.ok(!assessVoiceAnswer(asReply('response','The rollout date is March 19.',['D1'],[{...claim,claim:'The rollout date is March 19.'}]),docs).answer);
+});
+test('regression: chair asks Mira to start; no silent pass on required reply',async()=>{
+  const utterance='You can start the meeting, Mira.';
+  assert.equal(interpretChairUtterance(utterance,roster).recipientId,'m');
+  assert.ok(!requestsVoiceIntroduction(utterance,true));
+  const result=await resolveVoiceAnswer(asReply('pass',''),[{id:'T1',summary:utterance}],async feedback=>{assert.match(feedback,/do not pass/i);return asReply('proposal','Let us start by agreeing on the collection method and what makes the data trustworthy.');},true);
+  assert.equal(result.answer?.kind,'proposal');
+});
+test('regression: exact team introduction request is handled from each authorized role, not the evidence model',()=>{
+  const text='All of you can start and introduce yourself shortly in two sentences.';
+  assert.equal(interpretChairUtterance(text,roster).kind,'team_discussion');
+  assert.equal(requestsVoiceIntroduction(text,false),true);
+  const replies=roster.map(a=>voiceIntroduction('English',a));
+  assert.equal(new Set(replies).size,3);
+  for(const [i,a] of roster.entries()){assert.ok(replies[i].includes(a.name));assert.ok(replies[i].includes(a.role_title));}
+  assert.equal(requestsVoiceIntroduction('How should I introduce myself to customers?',false),false);
+  assert.equal(requestsVoiceIntroduction('Mira, introduce yourself briefly.',true),true);
+});
+test('double rejection remains bounded, never speaks rejected facts; fallback is fixed, not a verified answer',async()=>{
+  const bad=asReply('proposal','We have 400 pallets.');let calls=0;
+  const result=await resolveVoiceAnswer(bad,[],async()=>{calls++;return bad;},true);
+  assert.equal(result.answer,null);assert.equal(calls,1);assert.equal(result.rejected.length,2);
+  assert.match(voiceEvidenceLimitation('English'),/couldn't verify/);assert.doesNotMatch(voiceEvidenceLimitation('English'),/400|pallets/);
+});
+test('repair is not allowed after a stale or cancelled turn; failure is propagated',async()=>{
+  await assert.rejects(resolveVoiceAnswer('bad json',[],async()=>{throw new Error('Voice turn expired or changed.');}),/expired or changed/);
+});

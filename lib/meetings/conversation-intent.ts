@@ -13,8 +13,8 @@ export function resolveParticipant(text:string,agents:readonly VoiceAgent[]): {a
     const e=esc(n);
     // Vocative first or mid-sentence, direct request, and possessive opinion. A bare mention is not an address.
     if(new RegExp(`^${e}\\s+(?:was|is|has|had|said|mentioned|thinks|believes)\\b`,'u').test(s)) return false;
-    return new RegExp(`(?:^|[،,]\\s*|(?:hey|hi|hello|tell me|ask|سوال از|سؤال از|سلام|نظر)\\s+)${e}(?=$|[\\s،,:?!؟])`,'u').test(s)
-      || new RegExp(`(?:hear|ask|from|what does|what would|opinion of|نظر)\\s+(?:our\\s+)?${e}(?:'s)?(?=$|[\\s،,:?!؟])`,'u').test(s)
+    return new RegExp(`(?:^|[،,]\\s*|(?:hey|hi|hello|tell me|ask|سوال از|سؤال از|سلام|نظر)\\s+)${e}(?=$|[\\s،,:.!?؟])`,'u').test(s)
+      || new RegExp(`(?:hear|ask|from|what does|what would|opinion of|نظر)\\s+(?:our\\s+)?${e}(?:'s)?(?=$|[\\s،,:.!?؟])`,'u').test(s)
       || new RegExp(`(?:^|[\\s،,])${e}(?:'s|’s)\\s+(?:opinion|view|thoughts?)`,'u').test(s);
   }));
   if(matched.length) return {agent:matched.length===1?matched[0]:undefined,ambiguous:matched.length>1};

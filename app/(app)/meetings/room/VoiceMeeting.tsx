@@ -343,7 +343,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
         if(!delivered.continue||needsChair) break;
       }
       if(isCurrent()){
-        if(needsChair) {setRecovery(true);setStatus("The agents need your input before continuing. You may type the detail instead.");}
+        if(needsChair) {setRecovery(true);setStatus("The discussion is waiting for your input. Ask another question, supply evidence, or resume the agenda.");}
         else if(floor.automatic&&run.agendaIndex<=startingAgenda) setStatus("The agenda item is not yet complete. Speak to the agents to continue.");
         else { resumeAgenda=true; setStatus(run.agendaPaused?"Agenda paused. Speak or resume.":"Preparing the next discussion…"); }
       }
@@ -603,7 +603,7 @@ export default function VoiceMeeting({ sessionId, participants, disabled, autoSt
       <small>Agent voices are AI-generated.</small>
     </div>
     <p role="status">{status}</p>
-    {active ? <form onSubmit={event=>{event.preventDefault();submitTyped(typed);}}><label>{recovery?"Type the unclear detail":"Type a question or chair instruction"}<input value={typed} onChange={event=>setTyped(event.target.value)} maxLength={4000}/></label><button type="submit" disabled={!typed.trim()}>Send</button></form>:null}
+    {active ? <form onSubmit={event=>{event.preventDefault();submitTyped(typed);}}><label>{recovery?"Type a question, evidence, or chair instruction":"Type a question or chair instruction"}<input value={typed} onChange={event=>setTyped(event.target.value)} maxLength={4000}/></label><button type="submit" disabled={!typed.trim()}>Send</button></form>:null}
     {liveText || caption ? <p>{liveText || caption}</p> : null}
     {metrics.response != null || metrics.scheduled != null || metrics.interrupt != null ? <small>
       {metrics.scheduled != null ? `First PCM queued: ${metrics.scheduled} ms. ` : ""}

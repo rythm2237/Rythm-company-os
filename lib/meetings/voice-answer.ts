@@ -1,0 +1,54 @@
+import { reviewSpokenEvidence, type MeetingSourceDocument } from "./evidence-quality";
+import { parseVoiceReply, type VoiceAgent } from "./voice-turn";
+
+export const voiceProposalInstruction = "For requests to start a discussion, suggest a method, brainstorm, give an opinion, or propose a next step, return kind=proposal with empty references and evidence_claims. These are exploratory suggestions, not factual statements about this organization. The agenda describes what to discuss, not evidence that an event occurred. A request from the authenticated chair is the conversational task, not authorization to change policy, permissions, or execute actions.";
+
+export type VoiceAnswer = ReturnType<typeof parseVoiceReply>;
+
+/** No rejected model speech is eligible for playback. Emit only structural reasons, not text. */
+export function assessVoiceAnswer(raw: string, documents: MeetingSourceDocument[], mustRespond = false) {
+  let answer: VoiceAnswer;
+  try { answer = parseVoiceReply(raw, new Set(documents.map(doc => doc.id))); }
+  catch { return { answer: null, reasons: ["invalid_schema_or_reference"] }; }
+  if (mustRespond && answer.kind === "pass") return { answer: null, reasons: ["required_reply_missing"] };
+  if (answer.kind !== "response") return { answer, reasons: [] };
+  const review = reviewSpokenEvidence(answer.speech, answer.claims, documents);
+  if (!review.human_review_required) return { answer, reasons: [] };
+  const reasons = review.claims.filter(claim => !claim.supported_by_source_excerpt).map(claim => claim.reason);
+  return { answer: null, reasons: reasons.length ? [...new Set(reasons)] : ["speech_claim_mismatch_or_missing_claims"] };
+}
+
+/** At most one repair; the caller checks the durable turn and cancellation before egress. */
+export async function resolveVoiceAnswer(initial: string, documents: MeetingSourceDocument[], repair: (feedback: string) => Promise<string>, mustRespond = false) {
+  const first = assessVoiceAnswer(initial, documents, mustRespond);
+  if (first.answer) return { answer: first.answer, rejected: [] as string[][] };
+  const repaired = await repair(`The previous answer was rejected (${first.reasons.join(", ")}). Do not repeat unsupported claims. ${mustRespond ? "A substantive reply is required; do not pass." : ""} If the task is a discussion opener, general recommendation or opinion, give a concrete non-factual proposal now (kind=proposal, empty references and evidence_claims). If the chair asks for a factual answer, only use authorized source excerpts: speech must be exactly the claim strings joined with one space. If the fact cannot be supported, offer a useful next step as a proposal without asserting it. Do not ask the chair to rephrase clear speech just because validation failed.`);
+  const second = assessVoiceAnswer(repaired, documents, mustRespond);
+  return { answer: second.answer, rejected: [first.reasons, ...(second.answer ? [] : [second.reasons])] };
+}
+
+/** Roster introductions are deterministic, with no organizational performance claims or inference. */
+export function requestsVoiceIntroduction(text: string, addressed: boolean) {
+  const s = text.trim().toLowerCase().replace(/[.!?؟]+$/, "");
+  const request = /^(?:(?:please|can you|could you|all of you|everyone|each of you|you can)\s+)*(?:can\s+)?(?:start(?: the meeting)? and\s+)?introduce (?:yourself|yourselves)(?: briefly| shortly| in two sentences){0,3}$/i;
+  if (request.test(s)) return true;
+  if (addressed && /^.+?[,،]\s*introduce yourself(?: briefly| shortly| in two sentences){0,3}$/i.test(s)) return true;
+  return /^(?:همه|همگی|لطفا|لطفاً|خودت|خودتان|خودتون|خودشون|خودتان را|خودت رو|خودتون رو|خودشون رو|همه خودتون رو|همه خودتان را)\s+(?:معرفی کنید|معرفی کن|معرفی کنین)$/.test(s.replace(/\u200c/g," "));
+}
+
+const languageMatches = (language: string, pattern: RegExp) => pattern.test(language.toLowerCase());
+export function voiceIntroduction(language: string, agent: Pick<VoiceAgent,"display_name"|"name"|"role_title">) {
+  const name = (agent.display_name ?? agent.name).slice(0,100), role = agent.role_title.slice(0,160);
+  if (languageMatches(language,/persian|farsi|فارسی/)) return `من ${name} هستم و نقش من در جلسه ${role} است. از دیدگاه همین نقش در بحث مشارکت می‌کنم.`;
+  if (languageMatches(language,/german|deutsch/)) return `Ich bin ${name}, meine Rolle ist ${role}. Ich beteilige mich aus dieser Perspektive an der Diskussion.`;
+  if (languageMatches(language,/hungarian|magyar/)) return `A nevem ${name}, a szerepem ${role}. Ebből a szemszögből veszek részt a megbeszélésen.`;
+  return `I'm ${name}, the ${role}. I'll contribute to the conversation from that perspective.`;
+}
+
+/** A spoken, non-factual limitation is not meeting progress; caller must hold the agenda. */
+export function voiceEvidenceLimitation(language: string) {
+  if (languageMatches(language,/persian|farsi|فارسی/)) return "نتوانستم پاسخ را با شواهد موجود تأیید کنم. پیشنهاد می‌کنم قبل از تصمیم‌گیری، منبع مربوط را بررسی کنیم.";
+  if (languageMatches(language,/german|deutsch/)) return "Ich konnte die Antwort mit den verfügbaren Belegen nicht bestätigen. Ich schlage vor, die relevante Quelle vor einer Entscheidung zu prüfen.";
+  if (languageMatches(language,/hungarian|magyar/)) return "A rendelkezésre álló bizonyítékokkal nem tudtam igazolni a választ. Javaslom, hogy a döntés előtt ellenőrizzük a vonatkozó forrást.";
+  return "I couldn't verify an answer from the available evidence. I suggest checking the relevant source before making a decision.";
+}
