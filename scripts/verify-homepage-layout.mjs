@@ -14,6 +14,7 @@ export async function verifyHomepage(browser, localOrigin) {
       await context.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin !== 'https://rythm-os.com') return route.abort();
+        if (url.pathname === '/api/analytics/public-events') return route.fulfill({ status: 204 });
         const response = await route.fetch({
           url: localOrigin + url.pathname + url.search,
           maxRedirects: 0,
@@ -37,7 +38,7 @@ export async function verifyHomepage(browser, localOrigin) {
         consent.getByRole('button', { name: choice, exact: true }).click(),
       ]);
       assert.ok((await context.cookies()).some(cookie =>
-        cookie.value === (choice === 'Decline' ? 'denied' : 'granted')
+        cookie.name === 'rythm_analytics_consent_v2' && cookie.value === (choice === 'Decline' ? 'denied' : 'granted')
       ));
       await consent.waitFor({ state: 'hidden' });
       if (width <= 768) {
@@ -48,6 +49,7 @@ export async function verifyHomepage(browser, localOrigin) {
       }
       console.log('PASS homepage navigation, consent and layout at width', width);
     } finally {
+      await context.unrouteAll({ behavior: 'wait' });
       await context.close();
     }
   }
