@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import { verifyHomepage } from './verify-homepage-layout.mjs';
 
 const origin=process.env.UI_PREVIEW_ORIGIN||'http://127.0.0.1:3000';
 assert.ok(origin==='http://127.0.0.1:3000'||origin==='https://rythm-os.com','Only synthetic localhost or public read-only Demo');
@@ -20,6 +21,7 @@ async function assertUnbrokenWords(locator){
  assert.deepEqual(broken,[],'Heading words must not fragment across lines');
 }
 try{
+ if (origin === 'http://127.0.0.1:3000') await verifyHomepage(browser, origin);
  for(const [name,width,height]of [['desktop',1920,1080],['laptop',1366,768],['tablet',768,1024],['mobile',390,844],['small-mobile',320,780]]){
   const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
   await context.addInitScript(()=>{

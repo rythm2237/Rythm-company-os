@@ -195,6 +195,11 @@ function PublicShellFrame({ children }: PublicShellProps) {
           <Button className="marketing-sidebar-close" type="button" onClick={closeMobileNavigation} aria-label="Close navigation">×</Button>
         </div>
         <nav className="marketing-sidebar-navigation" aria-label="Public navigation">
+          {pathname === "/" && mobileOpen && tourState === "closed" && (
+            <Button type="button" onClick={() => { setMobileOpen(false); handleOpenTour(); }} lang={locale} dir={copy.direction}>
+              {copy.ui.guideLauncherTitle}
+            </Button>
+          )}
           {NAVIGATION_GROUPS.map((group) => (
             <div className="marketing-nav-group" key={group.label}>
               <p>{group.label}</p>
