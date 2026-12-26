@@ -100,6 +100,7 @@ export default function GoogleAnalyticsConsent() {
 
   return (
     <aside
+      className={pathname === "/" ? "home-analytics-consent" : undefined}
       aria-label="Analytics consent"
       style={{
         position: "fixed",
@@ -118,7 +119,8 @@ export default function GoogleAnalyticsConsent() {
     >
       <div style={{ display: "flex", gap: 16, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
         <p style={{ margin: 0, maxWidth: 470, fontSize: 14, lineHeight: 1.55 }}>
-          RYTHM uses optional Google Analytics and first-party website usage and referral analytics to understand traffic and improve the product. Accept or decline these analytics; essential service functions remain available. You can change your choice on the Cookie & Storage Notice.
+          <span className="home-consent-full">RYTHM uses optional Google Analytics and first-party website usage and referral analytics to understand traffic and improve the product. Accept or decline these analytics; essential service functions remain available. You can change your choice on the Cookie & Storage Notice.</span>
+          {pathname === "/" && <span className="home-consent-summary">Allow optional Google Analytics and first-party usage and referral analytics? You can change your choice in the <a href="/cookies">cookie notice</a>.</span>}
         </p>
         <div style={{ display: "flex", gap: 10 }}>
           <Button
