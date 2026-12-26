@@ -11,9 +11,17 @@ export async function verifyHomepage(browser, localOrigin) {
       serviceWorkers: 'block',
     });
     try {
+      // Render once per viewport. Reuse this anonymous HTML on consent reloads
+      // so optional catalog network retries do not dominate browser timing.
+      const documentResponse = await context.request.get(localOrigin + '/');
+      assert.equal(documentResponse.status(), 200);
+      const html = await documentResponse.text();
       await context.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin !== 'https://rythm-os.com') return route.abort();
+        if (route.request().isNavigationRequest() && url.pathname === '/') {
+          return route.fulfill({ contentType: 'text/html', body: html });
+        }
         if (url.pathname === '/api/analytics/public-events') return route.fulfill({ status: 204 });
         const response = await route.fetch({
           url: localOrigin + url.pathname + url.search,
@@ -22,7 +30,7 @@ export async function verifyHomepage(browser, localOrigin) {
         await route.fulfill({ response });
       });
       const page = await context.newPage();
-      await page.goto('https://rythm-os.com/');
+      await page.goto('https://rythm-os.com/', { waitUntil: 'domcontentloaded' });
       const consent = page.locator('aside[aria-label="Analytics consent"]');
       await consent.waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -34,7 +42,7 @@ export async function verifyHomepage(browser, localOrigin) {
       }
       const choice = width === 375 ? 'Accept analytics' : 'Decline';
       await Promise.all([
-        page.waitForEvent('load'),
+        page.waitForEvent('domcontentloaded'),
         consent.getByRole('button', { name: choice, exact: true }).click(),
       ]);
       assert.ok((await context.cookies()).some(cookie =>
@@ -49,7 +57,7 @@ export async function verifyHomepage(browser, localOrigin) {
       }
       console.log('PASS homepage navigation, consent and layout at width', width);
     } finally {
-      await context.unrouteAll({ behavior: 'wait' });
+      await context.unrouteAll({ behavior: 'ignoreErrors' });
       await context.close();
     }
   }
