@@ -39,7 +39,8 @@
       "feature/w25-ai-provider-routing": false,
       "audit/ai-standards-reference-1.6.0": false,
       "fix/ry-aig-01-recent-context": false,
-      "fix/seo-foundation-ci-20261229": false
+      "fix/seo-foundation-ci-20261229": false,
+      "fix/robots-crawler-policy-20261229": false
     }
   }
 }

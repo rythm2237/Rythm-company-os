@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - name: SEO/GEO static foundation and regression gate
         run: npm run test:seo
+      - name: Crawler purpose and route boundary gate
+        run: node --import tsx --test scripts/validate-robots-policy.ts
       - run: npm run test:w13
       - run: npm run test:w14
       - run: npm run test:w15
