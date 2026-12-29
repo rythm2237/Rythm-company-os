@@ -40,6 +40,14 @@ const NON_PUBLIC_PATHS = [
   "/forgot-password",
   "/reset-password",
 ];
+// Match both bare directory roots and descendants without blocking unrelated
+// paths that merely share a prefix. A literal '?' also covers query variants.
+// Preserve the existing unslashed exclusions as-is.
+const PRIVATE_CRAWL_EXCLUSIONS = NON_PUBLIC_PATHS.flatMap((path) =>
+  path.endsWith("/") ? [path, `${path.slice(0, -1)}$`, `${path.slice(0, -1)}?`] : [path],
+);
+
+// Search and user-directed retrieval are distinct from training collection.
 const SEARCH_AND_ANSWER_CRAWLERS = [
   "Googlebot",
   "Bingbot",
@@ -49,9 +57,12 @@ const SEARCH_AND_ANSWER_CRAWLERS = [
   "Perplexity-User",
   "Claude-SearchBot",
   "Claude-User",
-  "GPTBot",
-  "ClaudeBot",
 ] as const;
+
+// These provider-specific agents have independently documented training purposes.
+// Google-Extended is a separate product token with both training and grounding
+// implications; it is deliberately not changed by this narrowly scoped policy.
+const TRAINING_CRAWLERS = ["GPTBot", "ClaudeBot"] as const;
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -59,12 +70,16 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: NON_PUBLIC_PATHS,
+        disallow: PRIVATE_CRAWL_EXCLUSIONS,
       },
       ...SEARCH_AND_ANSWER_CRAWLERS.map((userAgent) => ({
         userAgent,
         allow: "/",
-        disallow: NON_PUBLIC_PATHS,
+        disallow: PRIVATE_CRAWL_EXCLUSIONS,
+      })),
+      ...TRAINING_CRAWLERS.map((userAgent) => ({
+        userAgent,
+        disallow: "/",
       })),
     ],
     sitemap: `${SITE_ORIGIN}/sitemap.xml`,
