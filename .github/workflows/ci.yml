@@ -18,6 +18,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: SEO/GEO static foundation and regression gate
+        run: npm run test:seo
       - run: npm run test:w13
       - run: npm run test:w14
       - run: npm run test:w15
